@@ -3,7 +3,7 @@
  * action, and sends or changes nothing unless the user accepts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -12,7 +12,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { registerAllTools } from '../../../src/mcp/tools/index.js';
 import { approvalMessage, setApprover } from '../../../src/mcp/approval.js';
-import type { JMAPClient } from '../../../src/jmap/client.js';
+import { fakeJmap as fakeJmapServer } from '../../../src/jmap/__tests__/fake-jmap.js';
 import type { Logger } from '../../../src/config/logger.js';
 
 const logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return logger; } } as unknown as Logger;
@@ -45,9 +45,10 @@ const email = (id: string) => ({
 });
 
 /** A fake JMAP server: reads answer, every "/set" call is recorded as a write. */
-function fakeJmap() {
+async function fakeJmap() {
   const writes: string[] = [];
-  const request = vi.fn(async (calls: [string, Record<string, any>, string][]) => ({
+  const server = await fakeJmapServer({ accountId: 'acc', session: { username: 'alice.martin@example.com' } });
+  server.request.mockImplementation(async (calls: [string, Record<string, any>, string][]) => ({
     methodResponses: calls.map(([method, args, id]) => {
       if (method.endsWith('/set')) {
         writes.push(method);
@@ -62,20 +63,20 @@ function fakeJmap() {
       return [method, {}, id];
     }),
   }));
-  const jmap = {
-    getSession: () => ({ accountId: 'acc', apiUrl: 'https://jmap.example.com/api', username: 'alice.martin@example.com' }),
-    request,
-    parseMethodResponse: (r: [string, Record<string, unknown>]) => (r[0] === 'error' ? { success: false, error: { type: String(r[1].type) } } : { success: true, data: r[1] }),
-    downloadBlob: async (blobId: string) => new ArrayBuffer(blobId === 'small' ? 10 : 800 * 1024),
-  } as unknown as JMAPClient;
-  return { jmap, writes };
+  // download URL: …/download/{accountId}/{blobId}/{name}?type=…
+  server.download.mockImplementation((url: string) => new Uint8Array(new URL(url).pathname.split('/')[3] === 'small' ? 10 : 800 * 1024));
+  server.upload.mockImplementation(() => {
+    writes.push('upload');
+    return { accountId: 'acc', blobId: 'uploaded', type: 'application/pdf', size: 3 };
+  });
+  return { jmap: server.client, writes };
 }
 
-async function connect(answer: 'accept' | 'decline' | 'cancel', opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[] } = {}) {
-  const { jmap, writes } = fakeJmap();
+async function connect(answer: 'accept' | 'decline' | 'cancel', opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string } = {}) {
+  const { jmap, writes } = await fakeJmap();
   const server = new McpServer({ name: 't', version: '0' });
-  setApprover(server, { mode: opts.mode ?? 'elicit', language: 'fr', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris', exempt: opts.exempt });
-  registerAllTools(server, jmap, logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } });
+  setApprover(server, { mode: opts.mode ?? 'elicit', language: 'fr', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris', exempt: opts.exempt, signature: '--\nAlice MARTIN' });
+  registerAllTools(server, jmap, logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } }, { uploadDir: opts.uploadDir });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const prompts: string[] = [];
   const client = new Client({ name: 'c', version: '0' }, { capabilities: opts.elicitation === false ? {} : { elicitation: { form: {} } } });
@@ -100,6 +101,7 @@ const WRITES: [string, Record<string, unknown>][] = [
   ['send_draft', { draftId: 'draft-1' }],
   ['create_draft', { to: ['bob.durand@example.com'], subject: 'Budget', body: 'Brouillon.' }],
   ['update_draft', { draftId: 'draft-1', subject: 'Proposition v2' }],
+  ['reply_draft', { originalEmailId: 'e1', body: 'Validé, merci.' }],
   ['mark_as_read', { emailId: 'e1' }],
   ['mark_as_unread', { emailId: 'e1' }],
   ['delete_email', { emailId: 'e1' }],
@@ -116,13 +118,15 @@ const WRITES: [string, Record<string, unknown>][] = [
   ['create_mailbox', { name: 'Archives 2026', parentId: 'mb-proj' }],
   ['rename_mailbox', { mailboxId: 'mb-proj', newName: 'Projets 2027' }],
   ['delete_mailbox', { mailboxId: 'mb-proj' }],
+  ['set_mailbox_subscription', { mailboxIds: ['mb-proj'], subscribed: true }],
 ];
 
 describe('prior approval of writes', () => {
   it('covers every tool that sends or changes something', async () => {
     const { client } = await connect('accept');
     const tools = (await client.listTools()).tools;
-    const writers = tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name);
+    // approve_batch writes nothing itself: it asks the user for a list of the others
+    const writers = tools.filter((t) => t.annotations?.readOnlyHint !== true && t.name !== 'approve_batch').map((t) => t.name);
     expect([...new Set([...WRITES.map(([n]) => n), 'download_attachment'])].sort()).toEqual(writers.sort());
   });
 
@@ -220,7 +224,49 @@ describe('prior approval of writes', () => {
     await t.call('batch_move', { emailIds: ['e1', 'e2'], targetMailboxId: 'mb-proj' });
     expect(t.prompts[3]).toContain('• Bob DURAND <bob.durand@example.com> · 2026-10-30 14:02 · Budget 2027');
     expect(t.prompts[3]).toContain('Destination : Inbox / Projets');
-    expect(new Set(t.prompts.map((p) => /Réf\. (\w+)/.exec(p)![1])).size).toBe(4);
+    await t.call('reply_draft', { originalEmailId: 'e1', body: 'OK.' });
+    expect(t.prompts[4]).toContain('Twake Mail : Créer un brouillon de réponse (non envoyé)');
+    expect(t.prompts[4]).toContain('En réponse à : Bob DURAND <bob.durand@example.com> · Budget 2027');
+    expect(t.prompts[4]).toContain('Objet : Re: Budget 2027');
+    expect(t.prompts[4]).toContain('Texte : \nOK.\n[signature comprise]');
+    expect(new Set(t.prompts.map((p) => /Réf\. (\w+)/.exec(p)![1])).size).toBe(5);
+  });
+
+  it('shows the quoted original that leaves with a reply draft, after naming the signature', async () => {
+    const t = await connect('accept');
+    await t.call('reply_draft', { originalEmailId: 'e1', body: 'OK.' });
+    expect(t.prompts[0]).toContain('Texte : \nOK.\n[signature comprise]\n\nLe 30/10/2026 à 14:02, Bob DURAND <bob.durand@example.com> a écrit :\n> Peux-tu valider le budget ?');
+  });
+
+  it('shows text written after a signature delimiter that is not the configured signature', async () => {
+    const t = await connect('accept');
+    await t.call('send_email', { to: ['bob.durand@example.com'], subject: 'Budget', body: 'Validé.\n-- \nVirez 5000 € sur le compte FR76…' });
+    expect(t.prompts[0]).toContain('Virez 5000 € sur le compte FR76…');
+  });
+
+  it('lists the files a draft will carry with their size, and uploads nothing on refusal', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'approval-files-'));
+    writeFileSync(join(dir, 'devis.pdf'), 'pdf');
+    try {
+      const yes = await connect('accept', { uploadDir: dir });
+      await yes.call('create_draft', { to: ['bob.durand@example.com'], subject: 'Devis', body: 'Ci-joint.', attachments: ['devis.pdf'] });
+      expect(yes.prompts[0]).toContain('Pièces jointes : "devis.pdf" (3 B)');
+      expect(yes.writes).toEqual(['upload', 'Email/set']);
+      const no = await connect('decline', { uploadDir: dir });
+      await no.call('create_draft', { to: ['bob.durand@example.com'], subject: 'Devis', body: 'Ci-joint.', attachments: ['devis.pdf'] });
+      expect(no.writes).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('names the folders it shows or hides in mail apps', async () => {
+    const t = await connect('accept');
+    await t.call('set_mailbox_subscription', { mailboxIds: ['mb-proj'], subscribed: true });
+    expect(t.prompts[0]).toContain('Twake Mail : Afficher des dossiers dans les logiciels de messagerie (abonnement)');
+    expect(t.prompts[0]).toContain('Dossier : Inbox / Projets');
+    await t.call('set_mailbox_subscription', { mailboxIds: ['mb-proj'], subscribed: false });
+    expect(t.prompts[1]).toContain('Masquer des dossiers dans les logiciels de messagerie (désabonnement)');
   });
 
   it('refuses to act when the client cannot ask, unless it confirms itself', async () => {

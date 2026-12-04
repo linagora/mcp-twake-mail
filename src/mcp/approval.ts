@@ -7,7 +7,10 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { JMAPClient } from '../jmap/client.js';
+import { JmapMethodError } from '@linagora/jmap-client-ts';
+import type { JmapClient } from '../jmap/client.js';
+import { humanSize } from './tools/files.js';
+import { BATCH_REF, batchHook, batchMode } from '../batch/index.js';
 
 export type ApprovalMode = 'elicit' | 'client';
 export type Language = 'en' | 'fr';
@@ -20,6 +23,7 @@ const ACTIONS = {
   send_draft: { en: 'Send a draft', fr: 'Envoyer un brouillon' },
   create_draft: { en: 'Create a draft (not sent)', fr: 'Créer un brouillon (non envoyé)' },
   update_draft: { en: 'Change a draft (not sent)', fr: 'Modifier un brouillon (non envoyé)' },
+  reply_draft: { en: 'Create a reply draft (not sent)', fr: 'Créer un brouillon de réponse (non envoyé)' },
   mark_as_read: { en: 'Mark as read', fr: 'Marquer comme lu' },
   mark_as_unread: { en: 'Mark as unread', fr: 'Marquer comme non lu' },
   delete_email: { en: 'Move to the trash', fr: 'Mettre à la corbeille' },
@@ -37,6 +41,8 @@ const ACTIONS = {
   create_mailbox: { en: 'Create a folder', fr: 'Créer un dossier' },
   rename_mailbox: { en: 'Rename a folder', fr: 'Renommer un dossier' },
   delete_mailbox: { en: 'Delete a folder', fr: 'Supprimer un dossier' },
+  subscribe_mailbox: { en: 'Show folders in mail apps (subscribe)', fr: 'Afficher des dossiers dans les logiciels de messagerie (abonnement)' },
+  unsubscribe_mailbox: { en: 'Hide folders from mail apps (unsubscribe)', fr: 'Masquer des dossiers dans les logiciels de messagerie (désabonnement)' },
 } as const;
 
 const LABELS = {
@@ -55,6 +61,36 @@ const LABELS = {
 } as const;
 
 export type Action = keyof typeof ACTIONS;
+
+/** The tools that ask through gate() before writing: the ones approve_batch accepts. */
+export const WRITE_TOOLS = [
+  'download_attachment',
+  'send_email',
+  'reply_email',
+  'forward_email',
+  'send_draft',
+  'create_draft',
+  'update_draft',
+  'reply_draft',
+  'mark_as_read',
+  'mark_as_unread',
+  'delete_email',
+  'move_email',
+  'add_label',
+  'remove_label',
+  'batch_mark_read',
+  'batch_mark_unread',
+  'batch_move',
+  'batch_delete',
+  'batch_add_label',
+  'batch_remove_label',
+  'create_mailbox',
+  'rename_mailbox',
+  'delete_mailbox',
+  'set_mailbox_subscription',
+] as const;
+
+const NO_APPROVAL = { en: 'no approval asked: JMAP_APPROVAL_EXEMPT', fr: 'sans approbation : JMAP_APPROVAL_EXEMPT' } as const;
 export type Label = keyof (typeof LABELS)['en'];
 
 export interface ApprovalRequest {
@@ -72,6 +108,8 @@ export interface ApprovalOptions {
   timeZone?: string;
   /** Tools the user chose to run without a prompt (JMAP_APPROVAL_EXEMPT). */
   exempt?: string[];
+  /** The configured signature (plain text): the prompt names it instead of repeating it. */
+  signature?: string;
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -92,7 +130,7 @@ export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions
   return lines.join('\n');
 }
 
-type Address = { name?: string; email: string };
+type Address = { name?: string | null; email: string };
 const addr = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
 const addrs = (list: unknown) => (Array.isArray(list) && list.length ? (list as Address[]).map(addr).join(', ') : undefined);
 
@@ -144,9 +182,16 @@ export class Approver {
     else if (htmlPart && bodies[htmlPart]) text = htmlToText(bodies[htmlPart].value);
     else if (values.length) text = values[0].value;
     // The configured signature ("-- " delimiter, RFC 3676) is long and always the same: name it, do not repeat it.
-    const cut = text?.search(/\n-- ?\n/) ?? -1;
-    if (text && cut >= 0) text = `${text.slice(0, cut).trimEnd()}\n[${this.label('signature')}]`;
-    const files = (e.attachments as { name?: string; size?: number }[] | undefined)?.map((a) => a.name ?? 'file');
+    // Only that exact signature is named: any other text after a delimiter, a quoted original included, is shown.
+    const signature = this.opts.signature?.replace(/\r\n/g, '\n').trim();
+    if (text) text = text.replace(/\r\n/g, '\n');
+    const at = text && signature ? text.indexOf(`\n-- \n${signature}`) : -1;
+    if (text && signature && at >= 0) {
+      text = `${text.slice(0, at).trimEnd()}\n[${this.label('signature')}]${text.slice(at + `\n-- \n${signature}`.length)}`;
+    }
+    const files = (e.attachments as { name?: string; size?: number }[] | undefined)?.map((a) =>
+      typeof a.size === 'number' ? `${a.name ?? 'file'} (${humanSize(a.size)})` : (a.name ?? 'file'),
+    );
     return [
       ['from', addrs(e.from)],
       ['to', addrs(e.to)],
@@ -159,34 +204,31 @@ export class Approver {
   }
 
   /** A stored e-mail (a draft about to be sent), read back with its text. */
-  async stored(jmap: JMAPClient, id: string): Promise<[Label, string | undefined][]> {
-    const session = jmap.getSession();
-    const res = await jmap.request([
-      [
-        'Email/get',
-        {
-          accountId: session.accountId,
-          ids: [id],
-          properties: ['from', 'to', 'cc', 'bcc', 'subject', 'textBody', 'htmlBody', 'bodyValues', 'attachments'],
-          fetchTextBodyValues: true,
-          fetchHTMLBodyValues: true,
-        },
-        'describe',
-      ],
-    ]);
-    const e = ((res.methodResponses?.[0]?.[1] as { list?: Record<string, unknown>[] })?.list ?? [])[0];
+  async stored(jmap: JmapClient, id: string): Promise<[Label, string | undefined][]> {
+    const res = await jmap
+      .call('Email/get', {
+        accountId: jmap.getPrimaryAccountId(),
+        ids: [id],
+        properties: ['from', 'to', 'cc', 'bcc', 'subject', 'textBody', 'htmlBody', 'bodyValues', 'attachments'],
+        fetchTextBodyValues: true,
+        fetchHTMLBodyValues: true,
+      })
+      .catch((error: unknown) => {
+        // the server refused to read it: the draft is named by its id
+        if (error instanceof JmapMethodError) return null;
+        throw error;
+      });
+    const e = res?.list[0];
     if (!e) return [['draft', id]];
     return this.message(e);
   }
 
   /** "Bob DURAND <bob@…> · 2026-10-30 14:02 · Subject", one line per e-mail (at most 10). */
-  async emails(jmap: JMAPClient, ids: string[]): Promise<string> {
+  async emails(jmap: JmapClient, ids: string[]): Promise<string> {
     const shown = ids.slice(0, 10);
     let lines = shown;
     try {
-      const session = jmap.getSession();
-      const res = await jmap.request([['Email/get', { accountId: session.accountId, ids: shown, properties: ['subject', 'from', 'receivedAt'] }, 'describe']]);
-      const list = ((res.methodResponses?.[0]?.[1] as { list?: { id: string; subject?: string; from?: Address[]; receivedAt?: string }[] })?.list ?? []);
+      const { list } = await jmap.call('Email/get', { accountId: jmap.getPrimaryAccountId(), ids: shown, properties: ['subject', 'from', 'receivedAt'] });
       const byId = new Map(list.map((m) => [m.id, m]));
       lines = shown.map((id) => {
         const m = byId.get(id);
@@ -200,11 +242,9 @@ export class Approver {
   }
 
   /** Folder name (full path when it has parents), else its id. */
-  async mailbox(jmap: JMAPClient, id: string): Promise<string> {
+  async mailbox(jmap: JmapClient, id: string): Promise<string> {
     try {
-      const session = jmap.getSession();
-      const res = await jmap.request([['Mailbox/get', { accountId: session.accountId, properties: ['name', 'parentId'] }, 'describe']]);
-      const list = ((res.methodResponses?.[0]?.[1] as { list?: { id: string; name: string; parentId?: string | null }[] })?.list ?? []);
+      const { list } = await jmap.call('Mailbox/get', { accountId: jmap.getPrimaryAccountId(), properties: ['name', 'parentId'] });
       const byId = new Map(list.map((m) => [m.id, m]));
       const parts: string[] = [];
       for (let m = byId.get(id), n = 0; m && n < 10; m = m.parentId ? byId.get(m.parentId) : undefined, n++) parts.unshift(m.name);
@@ -219,6 +259,20 @@ export class Approver {
    * nothing must be written. The details are computed only when the user is actually asked.
    */
   async gate(tool: string, request: () => Promise<ApprovalRequest> | ApprovalRequest): Promise<ToolResult | null> {
+    // inside a batch only (the description may read the account): a call approved in a batch whose text did not
+    // change goes through; approve_batch describing it stops here. An exempted tool is listed as asking nothing.
+    let described: ApprovalRequest | undefined;
+    const mode = batchMode();
+    if (mode) {
+      let text = '';
+      try {
+        if (this.opts.exempt?.includes(tool)) text = `Twake Mail${this.opts.language === 'fr' ? ' : ' : ': '}${tool} (${NO_APPROVAL[this.opts.language]})`;
+        else text = approvalMessage((described = await request()), this.opts, BATCH_REF);
+      } catch (error) {
+        if (mode === 'capture') throw error;
+      }
+      if (batchHook(() => text) === 'approved') return null;
+    }
     if (this.opts.mode === 'client' || this.opts.exempt?.includes(tool)) return null;
     if (!this.server?.getClientCapabilities()?.elicitation) {
       return {
@@ -236,7 +290,7 @@ export class Approver {
     const ref = randomBytes(3).toString('hex');
     let action: string;
     try {
-      const req = await request();
+      const req = described ?? (await request());
       const res = await this.server.elicitInput(
         { mode: 'form', message: approvalMessage(req, this.opts, ref), requestedSchema: { type: 'object', properties: {} } },
         { timeout: this.opts.timeoutMs },
@@ -257,6 +311,17 @@ export class Approver {
         },
       ],
     };
+  }
+
+  /** The batch question (approve_batch): accepted or not, with the same request and timeout as gate. */
+  async confirmText(message: string): Promise<boolean> {
+    if (this.opts.mode === 'client' || !this.server?.getClientCapabilities()?.elicitation) return false;
+    try {
+      const res = await this.server.elicitInput({ mode: 'form', message, requestedSchema: { type: 'object', properties: {} } }, { timeout: this.opts.timeoutMs });
+      return res.action === 'accept';
+    } catch {
+      return false;
+    }
   }
 }
 

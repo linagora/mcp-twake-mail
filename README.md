@@ -11,7 +11,7 @@
 
 ## What is it?
 
-`mcp-twake-mail` is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server. MCP is the open standard that lets AI assistants (Claude Desktop, Claude Code, Hermes Agent, Cursor, VS Code and many others) use external tools. This server exposes your mailbox to the assistant as **30 tools**: read, search, write drafts, reply, organise, handle attachments.
+`mcp-twake-mail` is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server. MCP is the open standard that lets AI assistants (Claude Desktop, Claude Code, Hermes Agent, Cursor, VS Code and many others) use external tools. This server exposes your mailbox to the assistant as **33 tools**: read, search, write drafts, reply, organise, handle attachments.
 
 It speaks **JMAP** ([RFC 8620](https://www.rfc-editor.org/rfc/rfc8620) / [RFC 8621](https://www.rfc-editor.org/rfc/rfc8621)), the modern email standard used by Twake Mail and Apache James, so it also works with any JMAP server (Stalwart, Cyrus IMAP, Fastmail…).
 
@@ -39,22 +39,25 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 - **Writing help, you stay in control**: the assistant writes a reply as a **draft** (HTML + plain text, with your signature, correctly threaded); you review it and send it from Twake Mail.
 - **Organisation**: move, label, mark as read, create folders, in batches of up to 50 emails.
 - **Attachments**: list and download attachments so the assistant can read a PDF or a spreadsheet.
+- **One approval for a series of writes**: before several writes (several drafts, several moves), the assistant can ask you once for the exact list with `approve_batch`. Each listed call then runs without another question, once, within 15 minutes, in the session that approved it; anything else, or anything changed since, asks as usual; not to be confused with the `batch_*` tools, which are one action on several e-mails (see [Approving a series of writes at once](#approving-a-series-of-writes-at-once)).
+- **From the command line**: `npx mcp-twake-mail call <tool>` and `npx mcp-twake-mail tools` run every tool from a terminal or a script, with the server's configuration. A write you type in a terminal is approved without a question (`--i` asks first); a write started by an agent is refused, since agents write through their MCP tools, which ask you; without a terminal (cron), a write needs `--yes --as <name>`, for a name you allowed once in a terminal (see [From the command line](#from-the-command-line)).
 - **Sovereignty**: the server runs next to your assistant and talks directly to your mail server. Pair it with a self-hosted or European AI model to keep the whole chain under your control.
 
 ## Features
 
-### 30 MCP tools
+### 33 MCP tools
 
 | Category | Tools |
 |---|---|
 | Read | `get_email`, `get_email_labels`, `search_emails`, `get_thread`, `get_thread_emails` |
-| Drafts | `create_draft`, `update_draft` |
+| Drafts | `create_draft`, `reply_draft`, `update_draft` |
 | Send ⚠️ | `send_email`, `reply_email`, `forward_email`, `send_draft` |
 | Organise | `mark_as_read`, `mark_as_unread`, `move_email`, `add_label`, `remove_label` |
 | Batch (up to 50 emails) | `batch_mark_read`, `batch_mark_unread`, `batch_move`, `batch_add_label`, `batch_remove_label`, `batch_delete` ⚠️ |
-| Mailboxes | `list_mailboxes`, `get_mailbox`, `create_mailbox`, `rename_mailbox`, `delete_mailbox` ⚠️ |
+| Mailboxes | `list_mailboxes`, `get_mailbox`, `create_mailbox`, `rename_mailbox`, `set_mailbox_subscription`, `delete_mailbox` ⚠️ |
 | Delete ⚠️ | `delete_email` |
 | Attachments | `get_attachments`, `download_attachment` |
+| Approval | `approve_batch` (one approval for a series of writes, see [below](#approving-a-series-of-writes-at-once)) |
 
 ⚠️ = sends mail on your behalf or deletes data. Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`).
 
@@ -64,8 +67,12 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 
 - **Four authentication methods**: Basic, Bearer token, OIDC with PKCE (enterprise SSO, automatic token refresh) and **token command** (short-lived tokens from an external broker).
 - **Auto-discovery**: configure with just your email address (DNS SRV, `.well-known/jmap`, OAuth metadata).
-- **Rich drafts**: `create_draft` builds a `multipart/alternative` message (plain text + HTML) from `body` (plain text, HTML generated) or `htmlBody` (rich formatting), and threads replies with `inReplyTo` (`In-Reply-To` and `References` headers).
+- **Rich drafts**: `create_draft` builds a `multipart/alternative` message (plain text + HTML) from `body` (plain text, HTML generated) or `htmlBody` (rich formatting), and threads replies with `replyToEmailId` (the e-mail answered) or `inReplyTo` (its Message-ID, which `get_email` returns as `messageId`), filling the `In-Reply-To` and `References` headers.
+- **Reply drafts**: `reply_draft` prepares an answer without sending it: `Re:` subject, threading headers, recipients of the original (reply-all optional), your signature, then the quoted original ("On …, X wrote:", in French with `USER_LANGUAGE=fr`).
+- **Attachments on drafts**: `create_draft`, `reply_draft` and `update_draft` attach files taken from the upload folder only (`JMAP_UPLOAD_DIR`); a path outside it, also through a symbolic link, is refused, and the approval prompt lists each file with its size.
 - **Signatures**: a Markdown signature file is converted to HTML and plain text and appended to drafts and sent emails.
+- **All exchanges with someone**: `search_emails participant=<address, name or domain>` finds it in From, To, Cc or Bcc, in every mailbox, with `position` to page through the results and the mailbox names of each e-mail.
+- **Hidden folders**: a folder you cannot see in Thunderbird may just be unsubscribed: `list_mailboxes role=unsubscribed` finds it, `set_mailbox_subscription` shows it again.
 - **System folder protection**: Inbox, Sent, Drafts and Trash cannot be renamed or deleted.
 - **Large attachments** (> 750 KB) are saved to disk instead of being returned inline, in `~/Downloads` or `JMAP_DOWNLOAD_DIR`. `save: true` keeps any attachment on disk, to upload it to Twake Drive for instance.
 - HTTPS only; logs on stderr, never on the MCP channel.
@@ -147,6 +154,7 @@ See [docs/oidc-configuration.md](docs/oidc-configuration.md) and [docs/auto-disc
 | `JMAP_DEFAULT_FROM` | Default sender address | account identity |
 | `JMAP_SIGNATURE_PATH` | Markdown signature file (inline HTML allowed) | none |
 | `JMAP_DOWNLOAD_DIR` | Folder where `download_attachment` saves files (`~` is your home folder) | `~/Downloads` |
+| `JMAP_UPLOAD_DIR` | The only folder whose files `create_draft`, `reply_draft` and `update_draft` may attach (`~` is your home folder) | `Uploads` inside the download folder, created when needed |
 | `JMAP_REQUEST_TIMEOUT` | Request timeout (ms) | `30000` |
 | `LOG_LEVEL` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` | `info` |
 | `JMAP_APPROVAL` | `elicit`: the server asks you before every write; `client`: your MCP client confirms | `elicit` |
@@ -226,7 +234,7 @@ To use two accounts, run two servers, each with its own name and environment, an
 }
 ```
 
-The two accounts may live on different servers (different `JMAP_SESSION_URL`, issuer and client id) or on the same one: each instance still opens its own session with its own credentials. Everything else is per instance too: the signature file, `JMAP_DOWNLOAD_DIR`, `JMAP_APPROVAL` and `JMAP_APPROVAL_EXEMPT`. Most agents show the tools of each server under its name, so a request should name the mailbox it means ("my work inbox"), and each write is approved by the instance that would do it.
+The two accounts may live on different servers (different `JMAP_SESSION_URL`, issuer and client id) or on the same one: each instance still opens its own session with its own credentials. Everything else is per instance too: the signature file, `JMAP_DOWNLOAD_DIR`, `JMAP_APPROVAL` and `JMAP_APPROVAL_EXEMPT`. Most agents show the tools of each server under its name, so a request should name the mailbox it means ("my work inbox"), and each write is approved by the instance that would do it: its prompt names the account it acts as (`As: …`).
 
 With [mcp-twake-ai](https://github.com/linagora/mcp-twake-ai), a sign-in holds one account, and signing in with another address replaces it (its Twake Drive, Chat and `setup --env` settings are left behind). Keep **one `TWAKE_AI_HOME` per account**, each with its own `login`:
 
@@ -298,6 +306,26 @@ Hermes shows the approval prompts in the desktop app, the terminal or on your me
 ### Other MCP clients
 
 Any client that can launch a stdio MCP server works: command `npx`, arguments `-y mcp-twake-mail`, and the environment variables above.
+
+## From the command line
+
+Every tool of this server can be called from a terminal or a script, with the same configuration (`JMAP_*` variables) as the server:
+
+```sh
+npx mcp-twake-mail tools                      # one line per tool
+npx mcp-twake-mail call search_emails --arg participant=bob@example.com --arg limit=5
+npx mcp-twake-mail call create_draft --json @draft.json
+```
+
+- `--arg key=value` is converted to the type the tool gives `key`; `--json` takes the whole arguments object (`@file`, or `-` for stdin). The result goes to stdout (`--json-output` for the raw result), everything else to stderr.
+- Exit codes: 0 done, 1 the tool answered with an error, 2 wrong command or argument, 3 a write was not approved, 4 the server could not be reached.
+- **Writes:** typed by you in a terminal, a write is approved without a question (`--i` asks first). Started by an agent (`CLAUDECODE` or `HERMES_HOME` set), a write is refused: agents write through their MCP tools, which ask you. Without a terminal (cron), a write is refused unless it passes `--yes --as <name>` for a name you allowed once, in a terminal, with `npx mcp-twake-mail allow-unattended <name>`. The allowed names are shared by the six Twake.ai servers, in `~/.config/twake-ai/cli.json` (`%USERPROFILE%\AppData\Roaming\twake-ai\cli.json` on Windows).
+- These rules stop an agent that follows instructions; they cannot stop a program that hides that it is an agent, or rewrites `cli.json`, under your account.
+- With [mcp-twake-ai](https://github.com/linagora/mcp-twake-ai), `npx mcp-twake-ai call mail …` does the same with your Twake.ai sign-in.
+
+## Approving a series of writes at once
+
+Before a series of writes (several drafts, several moves), an agent can ask you once for the whole list with `approve_batch`: you see every action, numbered, in one approval. Each call that then carries the `batchId` and matches a listed action exactly runs without another question, once, within 15 minutes. A call that is not in the list, or whose target changed since you approved, asks as usual. A batch approves exactly what each action's approval text shows; it belongs to the session that approved it, and is forgotten when that session ends. With `JMAP_APPROVAL=client`, there is no batch; a tool in `JMAP_APPROVAL_EXEMPT` is listed as asking nothing. Not to be confused with the `batch_*` tools, which are one action on several e-mails.
 
 ## Recommended safe configuration
 

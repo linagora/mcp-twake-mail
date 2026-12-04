@@ -5,7 +5,42 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 ## [Unreleased]
 
 ### Added
-- The README has a "Using several accounts" section: the server serves the primary account of its JMAP session, so two mailboxes mean two server entries (or two `TWAKE_AI_HOME` with `mcp-twake-ai`), each with its own session, sender address, signature and approval settings.
+- The README has a "Using several accounts" section: the server serves the primary account of its JMAP session, so two mailboxes mean two server entries (or two `TWAKE_AI_HOME` with `mcp-twake-ai`), each with its own session, sender address, signature and approval settings (#28).
+
+### Fixed
+- `approve_batch` no longer logs an error ("Exception in <tool>") for each action it describes: stopping a tool to describe it is logged at debug level.
+
+## [4.5.0] - 2026-12-04
+
+### Changed
+- JMAP calls go through [@linagora/jmap-client-ts](https://github.com/linagora/jmap-client-ts) 2.0.0-alpha.0 instead of the server's own client. The configuration, the tools and their messages are the same. A server answer of 401 now refreshes the OIDC token, or runs `JMAP_TOKEN_COMMAND` again, then retries once. The session is fetched again when the server says it changed (#54).
+- A JMAP session without `uploadUrl` or `downloadUrl` is refused at startup as invalid; the server only warned and started without attachments. An empty value still only warns. The error names the fields a JMAP session must give, instead of only asking to check `JMAP_SESSION_URL` (#54, #55).
+
+### Fixed
+- Approval prompts name the account the server acts as (the session's user name) when `JMAP_DEFAULT_FROM` is not set; they named none (#54).
+- A download or a response whose body arrives slower than `JMAP_REQUEST_TIMEOUT` is reported as a timeout, like a server that does not answer (#54).
+
+## [4.4.0] - 2026-11-20
+
+### Added
+- `approve_batch` lets an agent have a series of writes approved at once: one approval for the exact list, then each matching call (with `batchId`) runs without a question, once, within 15 minutes; anything else, or anything changed since, asks as usual. Not to be confused with the `batch_*` tools.
+- `mcp-twake-mail call <tool>` and `mcp-twake-mail tools` call the server's tools from a terminal or a script, with `--arg key=value` or `--json`, the result on stdout and an exit code per outcome. A write typed in a terminal is approved without a question (`--i` asks first); started by an agent it is refused; without a terminal it needs `--yes --as <name>` for a name allowed with `mcp-twake-mail allow-unattended <name>`.
+
+## [4.3.0] - 2026-11-17
+
+### Changed
+- Approval prompts name only the configured signature: any other text after a `-- ` line is shown, and so is the quoted original of a reply. `update_draft` keeps the quote of a reply draft when its body changes, and does not add a signature the draft was made without (#31).
+
+### Added
+- `get_email` returns `messageId`, `inReplyTo` and `references`; `create_draft` takes `replyToEmailId` to thread a draft under an e-mail without handling Message-IDs (#30).
+- `reply_draft` prepares a reply as a draft: `Re:` subject, threading headers, recipients (reply-all optional), signature, then the quoted original ("On …, X wrote:", in French with `USER_LANGUAGE=fr`) (#31).
+- `create_draft`, `reply_draft` and `update_draft` attach files from the upload folder (`JMAP_UPLOAD_DIR`; by default an `Uploads` folder inside the download folder, created when needed, never the download folder itself): paths outside it, also through symbolic links, are refused before anything is uploaded; the approval prompt lists each file by its real name (links resolved, control characters removed) with its size, and a file that changes after approval is not sent; `update_draft` also removes attachments by name (#32).
+- `set_mailbox_subscription` subscribes or unsubscribes existing folders (mail apps such as Thunderbird hide unsubscribed ones), under approval (#33).
+- `search_emails` takes `participant` (an address, name or domain in From, To, Cc or Bcc), `cc`, `bcc` and `position`; results show Cc and the names of their mailboxes (#34).
+
+### Fixed
+- `list_mailboxes role=subscribed` returned nothing; it now lists the subscribed folders, and `role=unsubscribed` the hidden ones (#33).
+- `search_emails` `before`/`after` read ISO 8601 only (a date alone is midnight UTC, a time without offset is UTC) and refuse anything else, such as `10/11/2026` or `2026-02-30`, instead of guessing; they are sent as UTC dates, which the server requires (a date like `2026-11-10` used to fail with "'/filter/after' property is not valid") (#34).
 
 ## [4.2.0] - 2026-11-11
 
