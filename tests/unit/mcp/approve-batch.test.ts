@@ -10,7 +10,7 @@ import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { registerAllTools } from '../../../src/mcp/tools/index.js';
 import { setApprover, WRITE_TOOLS } from '../../../src/mcp/approval.js';
 import { fakeJmap as fakeJmapServer } from '../../../src/jmap/__tests__/fake-jmap.js';
-import type { Logger } from '../../../src/config/logger.js';
+import { createLogger, type Logger } from '../../../src/config/logger.js';
 
 const logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return logger; } } as unknown as Logger;
 
@@ -69,11 +69,11 @@ async function fakeJmap() {
   return { jmap: server.client, writes };
 }
 
-async function connect(answers: ('accept' | 'decline')[], opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string } = {}) {
+async function connect(answers: ('accept' | 'decline')[], opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string; logger?: Logger } = {}) {
   const { jmap, writes } = await fakeJmap();
   const server = new McpServer({ name: 't', version: '0' });
   setApprover(server, { mode: opts.mode ?? 'elicit', language: 'fr', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris', exempt: opts.exempt, signature: '--\nAlice MARTIN' });
-  registerAllTools(server, jmap, logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } }, { uploadDir: opts.uploadDir });
+  registerAllTools(server, jmap, opts.logger ?? logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } }, { uploadDir: opts.uploadDir });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const prompts: string[] = [];
   const client = new Client({ name: 'c', version: '0' }, { capabilities: opts.elicitation === false ? {} : { elicitation: { form: {} } } });
@@ -133,6 +133,19 @@ describe('approve_batch', () => {
     const writers = tools.filter((t) => t.annotations?.readOnlyHint !== true && t.name !== 'approve_batch').map((t) => t.name);
     expect([...WRITE_TOOLS].sort()).toEqual(writers.sort());
     expect(new Set([...WRITE_TOOLS, ...WRITES.map(([n]) => n)]).size).toBe(WRITE_TOOLS.length);
+  });
+
+  it('logs no error when it describes the tools of a batch', async () => {
+    const lines: Array<{ level: number; msg: string }> = [];
+    const real = createLogger('info', { write: (line: string) => lines.push(JSON.parse(line)) });
+    const t = await connect(['decline'], { logger: real });
+    const actions = WRITES.filter(([name]) => ['reply_draft', 'mark_as_read', 'batch_move', 'create_mailbox', 'send_email'].includes(name));
+
+    const b = await t.batchOf(actions.map(([tool, args]) => ({ tool, arguments: args })));
+
+    expect(t.prompts).toHaveLength(1);
+    expect(b.batchId).toBeUndefined();
+    expect(lines.filter((l) => l.level >= 50)).toEqual([]);
   });
 
   it('creates two drafts after one approval of the batch', async () => {
