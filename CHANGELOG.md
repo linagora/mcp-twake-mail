@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Fixed
+- `approve_batch` no longer logs an error ("Exception in <tool>") for each action it describes: stopping a tool to describe it is logged at debug level.
+
 ## [4.5.0] - 2026-12-04
 
 ### Changed
