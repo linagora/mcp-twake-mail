@@ -4,6 +4,8 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-04
+
 ### Added
 - The README has a "Using several accounts" section: the server serves the primary account of its JMAP session, so two mailboxes mean two server entries (or two `TWAKE_AI_HOME` with `mcp-twake-ai`), each with its own session, sender address, signature and approval settings (#28).
 
