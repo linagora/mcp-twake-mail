@@ -144,7 +144,20 @@ describe('createJmapClient and connect', () => {
       const fetch = scriptedFetch(json({ hello: 'world' }));
       const client = createJmapClient(mockConfig, logger, { fetch });
 
-      await expect(connect(client, logger)).rejects.toMatchObject({ type: 'invalidResponse' });
+      await expect(connect(client, logger)).rejects.toMatchObject({ type: 'invalidSession' });
+    });
+
+    it('names the session fields JMAP requires when one is missing, not only the URL', async () => {
+      const { uploadUrl: _uploadUrl, ...withoutUpload } = validSession;
+      const fetch = scriptedFetch(json(withoutUpload));
+      const client = createJmapClient(mockConfig, logger, { fetch });
+
+      const error = await connect(client, logger).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(JMAPError);
+      expect((error as JMAPError).type).toBe('invalidSession');
+      expect((error as JMAPError).fix).toContain('uploadUrl');
+      expect((error as JMAPError).fix).toContain('downloadUrl');
     });
 
     it('warns when the session has no upload or download URL', async () => {
@@ -478,6 +491,24 @@ describe('OIDC auth', () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it('refreshes the token once when an API request gets 401, and stops when the server refuses again', async () => {
+    mockTokenRefresher.ensureValidToken.mockResolvedValue(tokens('token'));
+    mockTokenRefresher.forceRefresh.mockResolvedValue(true);
+    const unauthorized = () => new Response('', { status: 401, statusText: 'Unauthorized' });
+    const fetch = scriptedFetch(json(validSession), unauthorized(), unauthorized());
+    const client = createJmapClient(mockOidcConfig, logger, { fetch });
+    await connect(client, logger);
+
+    const error = await client.call('Email/get', { accountId: 'account-123' }).catch((e: unknown) => toJMAPError(e));
+
+    expect(error).toMatchObject({ type: 'unauthorized' });
+    expect(mockTokenRefresher.forceRefresh).toHaveBeenCalledOnce();
+    // the session, the request, its one retry: nothing more
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls[1][0]).toBe(API_URL);
+    expect(fetch.mock.calls[2][0]).toBe(API_URL);
+  });
+
   it('throws oidcConfigError when OIDC config is incomplete', async () => {
     const incomplete = testConfig({ JMAP_AUTH_METHOD: 'oidc' });
 
@@ -510,12 +541,72 @@ describe('command auth', () => {
     expect(second).not.toBe(first);
   });
 
+  it('runs the token command again once when an upload gets 401, then uploads', async () => {
+    const config = testConfig({
+      JMAP_AUTH_METHOD: 'command',
+      JMAP_TOKEN_COMMAND: `node -e "process.stdout.write('token-' + Date.now() + Math.random())"`,
+    });
+    const blob = { accountId: 'account-123', blobId: 'blob-1', type: 'text/plain', size: 2 };
+    const fetch = scriptedFetch(
+      json(validSession),
+      new Response('', { status: 401, statusText: 'Unauthorized' }),
+      json(blob, { status: 201 })
+    );
+    const client = createJmapClient(config, logger, { fetch });
+    await connect(client, logger);
+
+    const uploaded = await uploadBlob(client, new Uint8Array([104, 105]), 'text/plain');
+
+    expect(uploaded).toMatchObject({ blobId: 'blob-1', size: 2 });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    const first = header(fetch.mock.calls[1][1], 'Authorization');
+    const second = header(fetch.mock.calls[2][1], 'Authorization');
+    expect(second).not.toBe(first);
+  });
+
   it('throws commandConfigError without a command', async () => {
     const config = testConfig({ JMAP_AUTH_METHOD: 'command' });
 
     await expect(connect(createJmapClient(config, logger, { fetch: scriptedFetch() }), logger)).rejects.toMatchObject({
       type: 'commandConfigError',
     });
+  });
+});
+
+describe('session changes', () => {
+  const logger = testLogger();
+
+  it('fetches the session again when a response says it changed, and uses the new API URL', async () => {
+    const movedApi = 'https://jmap.example.com/api-v2';
+    const emailGet = (state: string) => json({ methodResponses: [['Email/get', { list: [], notFound: [], state: 's' }, 'c0']], sessionState: state });
+    const fetch = scriptedFetch(
+      json(validSession),
+      emailGet('session-state-2'),
+      json({ ...validSession, apiUrl: movedApi, state: 'session-state-2' }),
+      emailGet('session-state-2')
+    );
+    const client = createJmapClient(mockConfig, logger, { fetch });
+    await connect(client, logger);
+
+    await client.call('Email/get', { accountId: 'account-123' });
+    await client.call('Email/get', { accountId: 'account-123' });
+
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([SESSION_URL, API_URL, SESSION_URL, movedApi]);
+  });
+
+  it('does not fetch the session again while its state is the same', async () => {
+    const fetch = scriptedFetch(
+      json(validSession),
+      apiAnswer([['Email/get', { list: [], notFound: [], state: 's' }, 'c0']]),
+      apiAnswer([['Email/get', { list: [], notFound: [], state: 's' }, 'c0']])
+    );
+    const client = createJmapClient(mockConfig, logger, { fetch });
+    await connect(client, logger);
+
+    await client.call('Email/get', { accountId: 'account-123' });
+    await client.call('Email/get', { accountId: 'account-123' });
+
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([SESSION_URL, API_URL, API_URL]);
   });
 });
 

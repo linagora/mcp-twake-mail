@@ -149,6 +149,7 @@ export async function connect(client: JmapClient, logger: Logger, sessionUrl?: s
   try {
     session = await client.getSession();
   } catch (error) {
+    if (error instanceof JmapInvalidResponseError) throw invalidSession(error);
     throw toJMAPError(error);
   }
 
@@ -168,6 +169,16 @@ export async function connect(client: JmapClient, logger: Logger, sessionUrl?: s
 
   logger.info({ accountId, apiUrl: session.apiUrl }, 'JMAP session established');
   return { accountId, username: session.username, session };
+}
+
+/** The session lacks a field JMAP requires, or is not a JMAP session: say which fields count. */
+function invalidSession(error: JmapInvalidResponseError): JMAPError {
+  return new JMAPError(
+    error.message,
+    'invalidSession',
+    'A JMAP session must give capabilities, accounts, primaryAccounts, apiUrl, downloadUrl, uploadUrl and state ' +
+      '(RFC 8620 §2): verify JMAP_SESSION_URL points to the JMAP session of the server, and that the server gives all of them.'
+  );
 }
 
 /**
