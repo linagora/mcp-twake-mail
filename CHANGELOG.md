@@ -4,13 +4,15 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-04
+
 ### Changed
-- JMAP calls go through [@linagora/jmap-client-ts](https://github.com/linagora/jmap-client-ts) 2.0.0-alpha.0 instead of the server's own client. The configuration, the tools and their messages are the same. A server answer of 401 now refreshes the OIDC token, or runs `JMAP_TOKEN_COMMAND` again, then retries once. The session is fetched again when the server says it changed.
-- A JMAP session without `uploadUrl` or `downloadUrl` is refused at startup as invalid; the server only warned and started without attachments. An empty value still only warns. The error names the fields a JMAP session must give, instead of only asking to check `JMAP_SESSION_URL`.
+- JMAP calls go through [@linagora/jmap-client-ts](https://github.com/linagora/jmap-client-ts) 2.0.0-alpha.0 instead of the server's own client. The configuration, the tools and their messages are the same. A server answer of 401 now refreshes the OIDC token, or runs `JMAP_TOKEN_COMMAND` again, then retries once. The session is fetched again when the server says it changed (#54).
+- A JMAP session without `uploadUrl` or `downloadUrl` is refused at startup as invalid; the server only warned and started without attachments. An empty value still only warns. The error names the fields a JMAP session must give, instead of only asking to check `JMAP_SESSION_URL` (#54, #55).
 
 ### Fixed
-- Approval prompts name the account the server acts as (the session's user name) when `JMAP_DEFAULT_FROM` is not set; they named none.
-- A download or a response whose body arrives slower than `JMAP_REQUEST_TIMEOUT` is reported as a timeout, like a server that does not answer.
+- Approval prompts name the account the server acts as (the session's user name) when `JMAP_DEFAULT_FROM` is not set; they named none (#54).
+- A download or a response whose body arrives slower than `JMAP_REQUEST_TIMEOUT` is reported as a timeout, like a server that does not answer (#54).
 
 ## [4.4.0] - 2026-11-20
 
