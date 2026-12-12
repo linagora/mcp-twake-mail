@@ -11,8 +11,8 @@ import { transformMailbox } from '../../transformers/mailbox.js';
 import type { SimplifiedMailbox } from '../../types/dto.js';
 import { approverFor } from '../approval.js';
 
-/** Properties to fetch for mailbox operations */
-const MAILBOX_PROPERTIES = [
+/** Properties of a mailbox in get_mailbox: all of them */
+const FULL_MAILBOX_PROPERTIES = [
   'id',
   'name',
   'parentId',
@@ -25,6 +25,12 @@ const MAILBOX_PROPERTIES = [
   'myRights',
   'isSubscribed',
 ] as const;
+
+/**
+ * Properties of each mailbox in list_mailboxes: enough to find one and see its counts. The rights,
+ * order and thread counts of every mailbox weigh more than the rest together; get_mailbox gives them.
+ */
+const SUMMARY_MAILBOX_PROPERTIES = ['id', 'name', 'parentId', 'role', 'totalEmails', 'unreadEmails', 'isSubscribed'] as const;
 
 /** Common tool annotations for read-only mailbox operations */
 const MAILBOX_TOOL_ANNOTATIONS: ToolAnnotations = {
@@ -63,7 +69,7 @@ export function registerMailboxTools(
         const { list, notFound } = await jmapClient.call('Mailbox/get', {
           accountId: jmapClient.getPrimaryAccountId(),
           ids: [mailboxId],
-          properties: MAILBOX_PROPERTIES,
+          properties: FULL_MAILBOX_PROPERTIES,
         });
 
         if (notFound && notFound.includes(mailboxId)) {
@@ -139,7 +145,7 @@ export function registerMailboxTools(
       try {
         const { list } = await jmapClient.call('Mailbox/get', {
           accountId: jmapClient.getPrimaryAccountId(),
-          properties: MAILBOX_PROPERTIES,
+          properties: SUMMARY_MAILBOX_PROPERTIES,
         });
 
         if (!list) {

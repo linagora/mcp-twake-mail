@@ -1,6 +1,6 @@
 /**
  * What the tools send the model, as an MCP client receives it from a JMAP server: the text of a
- * mail, and its HTML on request.
+ * mail (its HTML on request) and a light list of mailboxes.
  */
 import { describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -67,11 +67,30 @@ function emailGet(args: Record<string, unknown>) {
   };
 }
 
+const RIGHTS = { mayReadItems: true, mayAddItems: true, mayRemoveItems: true, maySetSeen: true, maySetKeywords: true, mayCreateChild: true, mayRename: false, mayDelete: false, maySubmit: true };
+
+/** The inbox, and a folder of the user's under it that IMAP clients hide (unsubscribed) */
+const MAILBOXES = [
+  { id: 'mb-inbox', name: 'Inbox', role: 'inbox', parentId: null, sortOrder: 10, totalEmails: 12, unreadEmails: 3, totalThreads: 10, unreadThreads: 2, myRights: RIGHTS, isSubscribed: true },
+  { id: 'mb-proj', name: 'Projets', role: null, parentId: 'mb-inbox', sortOrder: 0, totalEmails: 4, unreadEmails: 0, totalThreads: 4, unreadThreads: 0, myRights: { ...RIGHTS, mayRename: true, mayDelete: true }, isSubscribed: false },
+];
+
+/** A Mailbox/get answer: the mailboxes asked for, or all of them, with the properties asked for */
+function mailboxGet(args: Record<string, unknown>) {
+  const ids = args.ids as string[] | undefined;
+  return {
+    list: MAILBOXES.filter((mailbox) => !ids || ids.includes(mailbox.id)).map((mailbox) => pick(mailbox, args.properties)),
+    notFound: [],
+  };
+}
+
 /** What the fake JMAP server answers to each method */
 function answer(method: string, args: Record<string, unknown>): Record<string, unknown> {
   switch (method) {
     case 'Email/get':
       return emailGet(args);
+    case 'Mailbox/get':
+      return mailboxGet(args);
     case 'Thread/get':
       return { list: (args.ids as string[]).map((id) => ({ id, emailIds: THREADS[id] })), notFound: [] };
     default:
@@ -143,5 +162,17 @@ describe('get_thread_emails', () => {
     const { emails } = JSON.parse(await call('get_thread_emails', { threadId: 't1', includeHtml: true }));
     expect(emails[0]).toMatchObject({ textBody: TEXT, htmlBody: HTML });
     expect(asked('Email/get')).toEqual([expect.objectContaining({ fetchHTMLBodyValues: true })]);
+  });
+});
+
+describe('list_mailboxes', () => {
+  it('lists the mailboxes without their rights, order or thread counts, which get_mailbox gives', async () => {
+    const { call, asked } = await connect();
+    expect(JSON.parse(await call('list_mailboxes'))).toEqual([
+      { id: 'mb-inbox', name: 'Inbox', role: 'inbox', parentId: null, totalEmails: 12, unreadEmails: 3, isSubscribed: true },
+      { id: 'mb-proj', name: 'Projets', role: null, parentId: 'mb-inbox', totalEmails: 4, unreadEmails: 0, isSubscribed: false },
+    ]);
+    expect(asked('Mailbox/get')[0].properties).not.toContain('myRights');
+    expect(JSON.parse(await call('get_mailbox', { mailboxId: 'mb-inbox' }))).toMatchObject({ sortOrder: 10, totalThreads: 10, unreadThreads: 2, myRights: RIGHTS });
   });
 });
