@@ -5,11 +5,11 @@ import type { Mailbox, MailboxRights as JMAPMailboxRights } from '@linagora/jmap
 import type { SimplifiedMailbox, MailboxRole, MailboxRights } from '../types/dto.js';
 
 /**
- * The JMAP Mailbox properties needed for transformation (thread counts, rights and subscription
- * are optional: they are not always requested).
+ * The JMAP Mailbox properties needed for transformation (order, thread counts, rights and
+ * subscription are optional: they are not always requested).
  */
-type JMAPMailbox = Pick<Mailbox, 'id' | 'name' | 'role' | 'totalEmails' | 'unreadEmails' | 'sortOrder' | 'parentId'> &
-  Partial<Pick<Mailbox, 'totalThreads' | 'unreadThreads' | 'myRights' | 'isSubscribed'>>;
+type JMAPMailbox = Pick<Mailbox, 'id' | 'name' | 'role' | 'totalEmails' | 'unreadEmails' | 'parentId'> &
+  Partial<Pick<Mailbox, 'sortOrder' | 'totalThreads' | 'unreadThreads' | 'myRights' | 'isSubscribed'>>;
 
 /**
  * Validate and type-cast role to MailboxRole.

@@ -110,7 +110,8 @@ export interface SimplifiedEmail {
 
 /**
  * Simplified mailbox DTO for MCP tools.
- * Preserves JMAP structure but with cleaner typing.
+ * Preserves JMAP structure but with cleaner typing. The optional fields are there only when the
+ * tool asked the server for them.
  */
 export interface SimplifiedMailbox {
   // Core identifiers
@@ -120,7 +121,7 @@ export interface SimplifiedMailbox {
 
   // Hierarchy
   parentId: string | null;
-  sortOrder: number;
+  sortOrder?: number;
 
   // Email counts
   totalEmails: number;

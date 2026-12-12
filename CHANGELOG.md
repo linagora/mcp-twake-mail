@@ -4,6 +4,11 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Changed
+- **Breaking**: `get_email` and `get_thread_emails` return the text of each e-mail without its HTML, often several times the size of the text: on a real mailbox, the last 20 e-mails, or their threads, take a quarter to two fifths of the size they took, depending on their HTML. `includeHtml: true` adds `htmlBody`, as before. An e-mail with only an HTML part still has it in `textBody`, once.
+- **Breaking**: `list_mailboxes` gives each mailbox its id, name, role, parent, e-mail counts and subscription, but no longer its rights, sort order or thread counts, which `get_mailbox` still gives: a list of hundreds of mailboxes is less than half as long.
+- The tools that indented their JSON answer compact JSON: about a quarter less for a list of e-mails or of mailboxes.
+
 ## [4.5.1] - 2026-12-04
 
 ### Added

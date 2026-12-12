@@ -1,0 +1,219 @@
+/**
+ * What the tools send the model, as an MCP client receives it from a JMAP server: the text of a
+ * mail (its HTML on request), a light list of mailboxes, and compact JSON.
+ */
+import { afterAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { registerAllTools } from '../../../src/mcp/tools/index.js';
+import { setApprover } from '../../../src/mcp/approval.js';
+import { fakeJmap, testLogger } from '../../../src/jmap/__tests__/fake-jmap.js';
+
+const TEXT = 'Peux-tu valider le budget ?';
+const HTML = '<p>Peux-tu valider le <b>budget</b> ?</p>';
+
+/** A mail with a text part and an HTML part, as a mail client writes it */
+const MAIL = {
+  id: 'e1',
+  blobId: 'b1',
+  threadId: 't1',
+  mailboxIds: { 'mb-inbox': true },
+  keywords: { $seen: true },
+  from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
+  to: [{ name: 'Alice MARTIN', email: 'alice.martin@example.com' }],
+  subject: 'Budget 2027',
+  receivedAt: '2026-10-30T13:02:00Z',
+  preview: TEXT,
+  hasAttachment: true,
+  size: 2048,
+  textBody: [{ partId: '1', type: 'text/plain' }],
+  htmlBody: [{ partId: '2', type: 'text/html' }],
+  attachments: [{ partId: '3', blobId: 'att1', type: 'application/pdf', name: 'budget.pdf', size: 1024 }],
+};
+
+/** A mail with an HTML part only, as many newsletters: RFC 8621 lists that part in textBody too */
+const HTML_ONLY = { ...MAIL, id: 'e2', textBody: [{ partId: '1', type: 'text/html' }], htmlBody: [{ partId: '1', type: 'text/html' }] };
+
+const MAILS: Record<string, typeof MAIL> = { e1: MAIL, e2: HTML_ONLY };
+const CONTENT: Record<string, string> = { 'text/plain': TEXT, 'text/html': HTML };
+
+/** The mails of each thread, oldest first: the budget mail, then an answer in HTML only; and a thread the server gives without mails */
+const THREADS: Record<string, string[]> = { t1: ['e1', 'e2'], 't-empty': [] };
+
+/** The properties of a JMAP object that a request asks for (all of them without a list), its id always */
+function pick(object: object, properties: unknown): Record<string, unknown> {
+  const wanted = properties as string[] | undefined;
+  return Object.fromEntries(Object.entries(object).filter(([key]) => key === 'id' || !wanted || wanted.includes(key)));
+}
+
+/**
+ * An Email/get answer as a JMAP server gives it (RFC 8621): the properties asked for, and the
+ * values of the parts listed in textBody, or in htmlBody, only when asked.
+ */
+function emailGet(args: Record<string, unknown>) {
+  // search_emails asks by reference to its query, which finds e1
+  const ids = (args.ids as string[] | undefined) ?? ['e1'];
+  return {
+    list: ids.map((id) => {
+      const mail = MAILS[id];
+      const parts = [
+        ...(args.fetchTextBodyValues || args.fetchAllBodyValues ? mail.textBody : []),
+        ...(args.fetchHTMLBodyValues || args.fetchAllBodyValues ? mail.htmlBody : []),
+      ];
+      const bodyValues = Object.fromEntries(parts.map((part) => [part.partId, { value: CONTENT[part.type] }]));
+      return pick({ ...mail, bodyValues }, args.properties);
+    }),
+  };
+}
+
+const RIGHTS = { mayReadItems: true, mayAddItems: true, mayRemoveItems: true, maySetSeen: true, maySetKeywords: true, mayCreateChild: true, mayRename: false, mayDelete: false, maySubmit: true };
+
+/** The inbox, and a folder of the user's under it that IMAP clients hide (unsubscribed) */
+const MAILBOXES = [
+  { id: 'mb-inbox', name: 'Inbox', role: 'inbox', parentId: null, sortOrder: 10, totalEmails: 12, unreadEmails: 3, totalThreads: 10, unreadThreads: 2, myRights: RIGHTS, isSubscribed: true },
+  { id: 'mb-proj', name: 'Projets', role: null, parentId: 'mb-inbox', sortOrder: 0, totalEmails: 4, unreadEmails: 0, totalThreads: 4, unreadThreads: 0, myRights: { ...RIGHTS, mayRename: true, mayDelete: true }, isSubscribed: false },
+];
+
+/** A Mailbox/get answer: the mailboxes asked for, or all of them, with the properties asked for */
+function mailboxGet(args: Record<string, unknown>) {
+  const ids = args.ids as string[] | undefined;
+  return {
+    list: MAILBOXES.filter((mailbox) => !ids || ids.includes(mailbox.id)).map((mailbox) => pick(mailbox, args.properties)),
+    notFound: [],
+  };
+}
+
+/** What the fake JMAP server answers to each method */
+function answer(method: string, args: Record<string, unknown>): Record<string, unknown> {
+  switch (method) {
+    case 'Email/get':
+      return emailGet(args);
+    case 'Mailbox/get':
+      return mailboxGet(args);
+    case 'Email/query':
+      return { ids: ['e1'], total: 1, position: 0 };
+    case 'Thread/get':
+      return { list: (args.ids as string[]).map((id) => ({ id, emailIds: THREADS[id] })), notFound: [] };
+    case 'Mailbox/set':
+      return {
+        created: Object.fromEntries(Object.keys((args.create as object) ?? {}).map((key) => [key, { id: 'mb-new' }])),
+        updated: Object.fromEntries(Object.keys((args.update as object) ?? {}).map((id) => [id, null])),
+        destroyed: (args.destroy as string[]) ?? [],
+      };
+    default:
+      return {};
+  }
+}
+
+/** Where download_attachment saves files in these tests */
+const downloadDir = mkdtempSync(join(tmpdir(), 'mail-outputs-'));
+afterAll(() => rmSync(downloadDir, { recursive: true, force: true }));
+
+/** The MCP server with every tool, over a fake JMAP server, and a client that accepts every write */
+async function connect() {
+  const jmap = await fakeJmap({ accountId: 'acc', session: { username: 'alice.martin@example.com' } });
+  jmap.request.mockImplementation(async (calls) => ({
+    methodResponses: calls.map(([method, args, id]) => [method, answer(method, args), id]),
+  }));
+  jmap.download.mockImplementation(() => new Uint8Array(10));
+  const server = new McpServer({ name: 't', version: '0' });
+  setApprover(server, { mode: 'elicit', language: 'en', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris' });
+  registerAllTools(server, jmap.client, testLogger(), undefined, { downloadDir });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'c', version: '0' }, { capabilities: { elicitation: { form: {} } } });
+  client.setRequestHandler(ElicitRequestSchema, async () => ({ action: 'accept', content: {} }));
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return {
+    /** The text the model receives */
+    async call(name: string, args: Record<string, unknown> = {}): Promise<string> {
+      const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ text: string }> };
+      if (result.isError) throw new Error(`${name}: ${result.content[0].text}`);
+      return result.content[0].text;
+    },
+    /** The arguments of each call of a JMAP method the server received */
+    asked: (method: string) => jmap.request.mock.calls.flatMap(([calls]) => calls).filter(([name]) => name === method).map(([, args]) => args),
+  };
+}
+
+describe('get_email', () => {
+  it('sends the text of a mail, and does not ask the server for its HTML', async () => {
+    const { call, asked } = await connect();
+    const mail = JSON.parse(await call('get_email', { emailId: 'e1' }));
+    expect(mail.textBody).toBe(TEXT);
+    expect(mail).not.toHaveProperty('htmlBody');
+    expect(asked('Email/get')).toEqual([expect.objectContaining({ fetchTextBodyValues: true })]);
+    expect(asked('Email/get')[0].fetchHTMLBodyValues).toBeFalsy();
+  });
+
+  it('sends an HTML-only mail once, in textBody, where the server puts it', async () => {
+    const { call } = await connect();
+    const mail = JSON.parse(await call('get_email', { emailId: 'e2' }));
+    expect(mail.textBody).toBe(HTML);
+    expect(mail).not.toHaveProperty('htmlBody');
+  });
+
+  it('sends its HTML too when asked', async () => {
+    const { call, asked } = await connect();
+    const mail = JSON.parse(await call('get_email', { emailId: 'e1', includeHtml: true }));
+    expect(mail).toMatchObject({ textBody: TEXT, htmlBody: HTML });
+    expect(asked('Email/get')).toEqual([expect.objectContaining({ fetchTextBodyValues: true, fetchHTMLBodyValues: true })]);
+  });
+});
+
+describe('get_thread_emails', () => {
+  it('sends the text of each mail of a thread, an HTML-only one once, and does not ask the server for HTML', async () => {
+    const { call, asked } = await connect();
+    const { emails } = JSON.parse(await call('get_thread_emails', { threadId: 't1' }));
+    expect(emails.map((mail: { textBody: string }) => mail.textBody)).toEqual([TEXT, HTML]);
+    for (const mail of emails) expect(mail).not.toHaveProperty('htmlBody');
+    expect(asked('Email/get')[0].fetchHTMLBodyValues).toBeFalsy();
+  });
+
+  it('sends their HTML too when asked', async () => {
+    const { call, asked } = await connect();
+    const { emails } = JSON.parse(await call('get_thread_emails', { threadId: 't1', includeHtml: true }));
+    expect(emails[0]).toMatchObject({ textBody: TEXT, htmlBody: HTML });
+    expect(asked('Email/get')).toEqual([expect.objectContaining({ fetchHTMLBodyValues: true })]);
+  });
+});
+
+describe('list_mailboxes', () => {
+  it('lists the mailboxes without their rights, order or thread counts, which get_mailbox gives', async () => {
+    const { call, asked } = await connect();
+    expect(JSON.parse(await call('list_mailboxes'))).toEqual([
+      { id: 'mb-inbox', name: 'Inbox', role: 'inbox', parentId: null, totalEmails: 12, unreadEmails: 3, isSubscribed: true },
+      { id: 'mb-proj', name: 'Projets', role: null, parentId: 'mb-inbox', totalEmails: 4, unreadEmails: 0, isSubscribed: false },
+    ]);
+    expect(asked('Mailbox/get')[0].properties).not.toContain('myRights');
+    expect(JSON.parse(await call('get_mailbox', { mailboxId: 'mb-inbox' }))).toMatchObject({ sortOrder: 10, totalThreads: 10, unreadThreads: 2, myRights: RIGHTS });
+  });
+});
+
+describe('JSON', () => {
+  // every tool that used to indent it: two spaces a level, a line a value
+  it.each([
+    ['get_email', { emailId: 'e1' }],
+    ['search_emails', {}],
+    ['get_email_labels', { emailId: 'e1' }],
+    ['list_mailboxes', {}],
+    ['get_mailbox', { mailboxId: 'mb-inbox' }],
+    ['get_thread', { threadId: 't1' }],
+    ['get_thread_emails', { threadId: 't1' }],
+    ['get_thread_emails', { threadId: 't-empty' }],
+    ['get_attachments', { emailId: 'e1' }],
+    ['download_attachment', { blobId: 'att1', name: 'budget.pdf', type: 'application/pdf' }],
+    ['download_attachment', { blobId: 'att1', name: 'budget.pdf', type: 'application/pdf', save: true }],
+    ['create_mailbox', { name: 'Factures' }],
+    ['rename_mailbox', { mailboxId: 'mb-proj', newName: 'Projets 2027' }],
+    ['delete_mailbox', { mailboxId: 'mb-proj' }],
+  ] as Array<[string, Record<string, unknown>]>)('is compact in what %s sends for %j', async (tool, args) => {
+    const { call } = await connect();
+    const text = await call(tool, args);
+    expect(text).toBe(JSON.stringify(JSON.parse(text)));
+  });
+});

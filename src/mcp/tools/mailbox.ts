@@ -11,8 +11,8 @@ import { transformMailbox } from '../../transformers/mailbox.js';
 import type { SimplifiedMailbox } from '../../types/dto.js';
 import { approverFor } from '../approval.js';
 
-/** Properties to fetch for mailbox operations */
-const MAILBOX_PROPERTIES = [
+/** Properties of a mailbox in get_mailbox: all of them */
+const FULL_MAILBOX_PROPERTIES = [
   'id',
   'name',
   'parentId',
@@ -25,6 +25,12 @@ const MAILBOX_PROPERTIES = [
   'myRights',
   'isSubscribed',
 ] as const;
+
+/**
+ * Properties of each mailbox in list_mailboxes: enough to find one and see its counts. The rights,
+ * order and thread counts of every mailbox weigh more than the rest together; get_mailbox gives them.
+ */
+const SUMMARY_MAILBOX_PROPERTIES = ['id', 'name', 'parentId', 'role', 'totalEmails', 'unreadEmails', 'isSubscribed'] as const;
 
 /** Common tool annotations for read-only mailbox operations */
 const MAILBOX_TOOL_ANNOTATIONS: ToolAnnotations = {
@@ -63,7 +69,7 @@ export function registerMailboxTools(
         const { list, notFound } = await jmapClient.call('Mailbox/get', {
           accountId: jmapClient.getPrimaryAccountId(),
           ids: [mailboxId],
-          properties: MAILBOX_PROPERTIES,
+          properties: FULL_MAILBOX_PROPERTIES,
         });
 
         if (notFound && notFound.includes(mailboxId)) {
@@ -98,7 +104,7 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(mailbox, null, 2),
+              text: JSON.stringify(mailbox),
             },
           ],
         };
@@ -139,7 +145,7 @@ export function registerMailboxTools(
       try {
         const { list } = await jmapClient.call('Mailbox/get', {
           accountId: jmapClient.getPrimaryAccountId(),
-          properties: MAILBOX_PROPERTIES,
+          properties: SUMMARY_MAILBOX_PROPERTIES,
         });
 
         if (!list) {
@@ -147,7 +153,7 @@ export function registerMailboxTools(
             content: [
               {
                 type: 'text' as const,
-                text: JSON.stringify([], null, 2),
+                text: JSON.stringify([]),
               },
             ],
           };
@@ -174,7 +180,7 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(mailboxes, null, 2),
+              text: JSON.stringify(mailboxes),
             },
           ],
         };
@@ -275,16 +281,12 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  mailboxId: created.id,
-                  name: name.trim(),
-                  parentId: parentId || null,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                success: true,
+                mailboxId: created.id,
+                name: name.trim(),
+                parentId: parentId || null,
+              }),
             },
           ],
         };
@@ -427,16 +429,12 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  mailboxId,
-                  oldName: mailbox.name,
-                  newName: newName.trim(),
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                success: true,
+                mailboxId,
+                oldName: mailbox.name,
+                newName: newName.trim(),
+              }),
             },
           ],
         };
@@ -598,15 +596,11 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  deletedMailboxId: mailboxId,
-                  deletedMailboxName: mailbox.name,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                success: true,
+                deletedMailboxId: mailboxId,
+                deletedMailboxName: mailbox.name,
+              }),
             },
           ],
         };
