@@ -166,7 +166,7 @@ export function registerEmailTools(
     {
       title: 'Search Emails',
       description:
-        'Search emails with filters. Returns a list of matching emails sorted by date (newest first).',
+        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). hasMore says whether more results remain: ask again with position + returned. total, the number of matches, comes only when the server counts them.',
       inputSchema: {
         mailboxId: z.string().optional().describe('Filter to emails in this mailbox'),
         from: z.string().optional().describe('Filter by sender email address or name'),
@@ -217,7 +217,8 @@ export function registerEmailTools(
             filter,
             sort: [{ property: 'receivedAt', isAscending: false }],
             position,
-            limit,
+            // one id more than the page, to tell whether more results remain
+            limit: limit + 1,
             calculateTotal: true,
           });
           return [
@@ -255,7 +256,11 @@ export function registerEmailTools(
           };
         }
 
-        const emails = getResult.value.list || [];
+        // the page: the first `limit` ids, in the order of the query (Email/get may answer in another)
+        const found = queryResult.value.ids;
+        const hasMore = found.length > limit;
+        const byId = new Map((getResult.value.list || []).map((email) => [email.id, email]));
+        const emails = found.slice(0, limit).flatMap((id) => byId.get(id) ?? []);
         // Mailbox names help read the results; without them, the ids stay
         const names = new Map(((mailboxResult.ok ? mailboxResult.value.list : undefined) ?? []).map((m) => [m.id, m.name]));
         const transformedEmails = emails.map((email) => {
@@ -263,18 +268,20 @@ export function registerEmailTools(
           return { ...simplified, mailboxNames: simplified.mailboxIds.map((id) => names.get(id) ?? id) };
         });
 
-        const totalFound = queryResult.value.total || emails.length;
+        // only from the server: the JMAP server of Twake gives none, even when asked for one
+        const total = queryResult.value.total;
 
-        logger.debug({ count: transformedEmails.length, total: totalFound }, 'search_emails success');
+        logger.debug({ count: transformedEmails.length, total }, 'search_emails success');
 
         return {
           content: [
             {
               type: 'text' as const,
               text: JSON.stringify({
-                total: totalFound,
+                ...(total !== undefined ? { total } : {}),
                 position,
                 returned: transformedEmails.length,
+                hasMore,
                 emails: transformedEmails,
               }),
             },

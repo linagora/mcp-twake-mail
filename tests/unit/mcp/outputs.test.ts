@@ -1,6 +1,7 @@
 /**
  * What the tools send the model, as an MCP client receives it from a JMAP server: the text of a
- * mail (its HTML on request), a light list of mailboxes, and compact JSON.
+ * mail (its HTML on request), a light list of mailboxes, whether a search has more results, and
+ * compact JSON.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -45,6 +46,9 @@ const CONTENT: Record<string, string> = { 'text/plain': TEXT, 'text/html': HTML 
 /** The mails of each thread, oldest first: the budget mail, then an answer in HTML only; and a thread the server gives without mails */
 const THREADS: Record<string, string[]> = { t1: ['e1', 'e2'], 't-empty': [] };
 
+/** What every search finds, newest first */
+const FOUND = ['e1', 'e2'];
+
 /** The properties of a JMAP object that a request asks for (all of them without a list), its id always */
 function pick(object: object, properties: unknown): Record<string, unknown> {
   const wanted = properties as string[] | undefined;
@@ -56,8 +60,7 @@ function pick(object: object, properties: unknown): Record<string, unknown> {
  * values of the parts listed in textBody, or in htmlBody, only when asked.
  */
 function emailGet(args: Record<string, unknown>) {
-  // search_emails asks by reference to its query, which finds e1
-  const ids = (args.ids as string[] | undefined) ?? ['e1'];
+  const ids = args.ids as string[];
   return {
     list: ids.map((id) => {
       const mail = MAILS[id];
@@ -95,8 +98,11 @@ function answer(method: string, args: Record<string, unknown>): Record<string, u
       return emailGet(args);
     case 'Mailbox/get':
       return mailboxGet(args);
-    case 'Email/query':
-      return { ids: ['e1'], total: 1, position: 0 };
+    case 'Email/query': {
+      // as the JMAP server of Twake: the page asked for, and no total even when asked for one
+      const position = (args.position as number | undefined) ?? 0;
+      return { ids: FOUND.slice(position, position + ((args.limit as number | undefined) ?? FOUND.length)), position };
+    }
     case 'Thread/get':
       return { list: (args.ids as string[]).map((id) => ({ id, emailIds: THREADS[id] })), notFound: [] };
     case 'Mailbox/set':
@@ -117,9 +123,17 @@ afterAll(() => rmSync(downloadDir, { recursive: true, force: true }));
 /** The MCP server with every tool, over a fake JMAP server, and a client that accepts every write */
 async function connect() {
   const jmap = await fakeJmap({ accountId: 'acc', session: { username: 'alice.martin@example.com' } });
-  jmap.request.mockImplementation(async (calls) => ({
-    methodResponses: calls.map(([method, args, id]) => [method, answer(method, args), id]),
-  }));
+  jmap.request.mockImplementation(async (calls) => {
+    // a back-reference (#ids) reads the ids that an earlier call of the same request answered
+    const answered: Record<string, Record<string, unknown>> = {};
+    return {
+      methodResponses: calls.map(([method, args, id]) => {
+        const reference = args['#ids'] as { resultOf: string; path: string } | undefined;
+        answered[id] = answer(method, reference ? { ...args, ids: answered[reference.resultOf][reference.path.slice(1)] } : args);
+        return [method, answered[id], id];
+      }),
+    };
+  });
   jmap.download.mockImplementation(() => new Uint8Array(10));
   const server = new McpServer({ name: 't', version: '0' });
   setApprover(server, { mode: 'elicit', language: 'en', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris' });
@@ -191,6 +205,23 @@ describe('list_mailboxes', () => {
     ]);
     expect(asked('Mailbox/get')[0].properties).not.toContain('myRights');
     expect(JSON.parse(await call('get_mailbox', { mailboxId: 'mb-inbox' }))).toMatchObject({ sortOrder: 10, totalThreads: 10, unreadThreads: 2, myRights: RIGHTS });
+  });
+});
+
+describe('search_emails', () => {
+  it('says that more results remain, without a total the server does not give', async () => {
+    const { call } = await connect();
+    const page = JSON.parse(await call('search_emails', { limit: 1 }));
+    expect(page).toMatchObject({ position: 0, returned: 1, hasMore: true });
+    expect(page).not.toHaveProperty('total');
+    expect(page.emails.map((mail: { id: string }) => mail.id)).toEqual(['e1']);
+  });
+
+  it('says when no result remains after the page', async () => {
+    const { call } = await connect();
+    const page = JSON.parse(await call('search_emails', { limit: 1, position: 1 }));
+    expect(page).toMatchObject({ position: 1, returned: 1, hasMore: false });
+    expect(page.emails.map((mail: { id: string }) => mail.id)).toEqual(['e2']);
   });
 });
 

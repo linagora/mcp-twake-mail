@@ -9,6 +9,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 - **Breaking**: `list_mailboxes` gives each mailbox its id, name, role, parent, e-mail counts and subscription, but no longer its rights, sort order or thread counts, which `get_mailbox` still gives: a list of hundreds of mailboxes is less than half as long.
 - The tools that indented their JSON answer compact JSON: about a quarter less for a list of e-mails or of mailboxes.
 
+### Fixed
+- **Breaking**: `search_emails` gives `total` only when the server sends it, which the JMAP server of Twake does not even when asked: it gave the size of the page instead, and a client could not tell that more results remained. `hasMore` now says whether they do (#63).
+
 ## [4.5.1] - 2026-12-04
 
 ### Added
