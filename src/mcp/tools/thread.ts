@@ -8,6 +8,7 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import { transformEmail } from '../../transformers/email.js';
+import { bodyRequest } from './email-body.js';
 
 /**
  * Common annotations for read-only thread tools.
@@ -20,7 +21,7 @@ const THREAD_READ_ANNOTATIONS: ToolAnnotations = {
 };
 
 /**
- * Properties to fetch for full email content in thread context.
+ * Properties to fetch for full email content in thread context; htmlBody only with includeHtml.
  */
 const FULL_EMAIL_PROPERTIES = [
   'id',
@@ -152,13 +153,17 @@ export function registerThreadTools(
     'get_thread_emails',
     {
       title: 'Get Thread Emails',
-      description: 'Retrieve all emails in a thread with full content, returned in oldest-first order.',
+      description: 'Retrieve all emails in a thread with full content, returned in oldest-first order. Their HTML bodies only with includeHtml.',
       inputSchema: {
         threadId: z.string().describe('The unique identifier of the thread'),
+        includeHtml: z
+          .boolean()
+          .default(false)
+          .describe('Also return the HTML body (htmlBody) of each email, often several times the size of its text. A mail without a text part has its HTML in textBody anyway.'),
       },
       annotations: THREAD_READ_ANNOTATIONS,
     },
-    async ({ threadId }) => {
+    async ({ threadId, includeHtml }) => {
       logger.debug({ threadId }, 'get_thread_emails called');
 
       try {
@@ -236,9 +241,7 @@ export function registerThreadTools(
           b.call('Email/get', {
             accountId,
             ids: emailIds,
-            properties: FULL_EMAIL_PROPERTIES,
-            fetchTextBodyValues: true,
-            fetchHTMLBodyValues: true,
+            ...bodyRequest(FULL_EMAIL_PROPERTIES, includeHtml),
             bodyProperties: ['partId', 'blobId', 'type', 'name', 'size'],
           }),
         ]);

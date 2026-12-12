@@ -8,6 +8,7 @@ import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import { transformEmail } from '../../transformers/email.js';
+import { bodyRequest } from './email-body.js';
 import { buildSearchFilter } from './search-filter.js';
 
 /**
@@ -21,7 +22,7 @@ const EMAIL_READ_ANNOTATIONS: ToolAnnotations = {
 };
 
 /**
- * Properties to fetch for full email content (get_email).
+ * Properties to fetch for full email content (get_email); htmlBody only with includeHtml.
  */
 const FULL_EMAIL_PROPERTIES = [
   'id',
@@ -83,13 +84,17 @@ export function registerEmailTools(
     'get_email',
     {
       title: 'Get Email',
-      description: 'Retrieve a single email by ID with full content including body text and attachments. Includes messageId, inReplyTo and references for threading.',
+      description: 'Retrieve a single email by ID with full content including body text and attachments. Includes messageId, inReplyTo and references for threading. The HTML body only with includeHtml.',
       inputSchema: {
         emailId: z.string().describe('The unique identifier of the email to retrieve'),
+        includeHtml: z
+          .boolean()
+          .default(false)
+          .describe('Also return the HTML body (htmlBody), often several times the size of the text. A mail without a text part has its HTML in textBody anyway.'),
       },
       annotations: EMAIL_READ_ANNOTATIONS,
     },
-    async ({ emailId }) => {
+    async ({ emailId, includeHtml }) => {
       logger.debug({ emailId }, 'get_email called');
 
       try {
@@ -97,9 +102,7 @@ export function registerEmailTools(
           b.call('Email/get', {
             accountId: jmapClient.getPrimaryAccountId(),
             ids: [emailId],
-            properties: FULL_EMAIL_PROPERTIES,
-            fetchTextBodyValues: true,
-            fetchHTMLBodyValues: true,
+            ...bodyRequest(FULL_EMAIL_PROPERTIES, includeHtml),
             bodyProperties: ['partId', 'blobId', 'type', 'name', 'size'],
           }),
         ]);
