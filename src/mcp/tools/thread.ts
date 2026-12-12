@@ -122,14 +122,7 @@ export function registerThreadTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  id: thread.id,
-                  emailIds: thread.emailIds,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({ id: thread.id, emailIds: thread.emailIds }),
             },
           ],
         };
@@ -223,14 +216,7 @@ export function registerThreadTools(
             content: [
               {
                 type: 'text' as const,
-                text: JSON.stringify(
-                  {
-                    threadId,
-                    emails: [],
-                  },
-                  null,
-                  2
-                ),
+                text: JSON.stringify({ threadId, emails: [] }),
               },
             ],
           };
@@ -276,14 +262,7 @@ export function registerThreadTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  threadId,
-                  emails: orderedEmails,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({ threadId, emails: orderedEmails }),
             },
           ],
         };

@@ -231,16 +231,12 @@ export function registerAttachmentTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  emailId,
-                  attachments: filteredAttachments,
-                  total: totalCount,
-                  filtered: filteredCount,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                emailId,
+                attachments: filteredAttachments,
+                total: totalCount,
+                filtered: filteredCount,
+              }),
             },
           ],
         };
@@ -328,18 +324,14 @@ export function registerAttachmentTools(
             content: [
               {
                 type: 'text' as const,
-                text: JSON.stringify(
-                  {
-                    blobId,
-                    name: filename,
-                    mimeType: type || 'application/octet-stream',
-                    size: data.byteLength,
-                    savedTo: outputPath,
-                    message: `File saved to ${outputPath}${save ? '' : ' (too large for inline response)'}`,
-                  },
-                  null,
-                  2
-                ),
+                text: JSON.stringify({
+                  blobId,
+                  name: filename,
+                  mimeType: type || 'application/octet-stream',
+                  size: data.byteLength,
+                  savedTo: outputPath,
+                  message: `File saved to ${outputPath}${save ? '' : ' (too large for inline response)'}`,
+                }),
               },
             ],
           };
@@ -356,17 +348,13 @@ export function registerAttachmentTools(
             content: [
               {
                 type: 'text' as const,
-                text: JSON.stringify(
-                  {
-                    blobId,
-                    name: filename,
-                    mimeType: type || 'application/octet-stream',
-                    size: data.byteLength,
-                    data: base64,
-                  },
-                  null,
-                  2
-                ),
+                text: JSON.stringify({
+                  blobId,
+                  name: filename,
+                  mimeType: type || 'application/octet-stream',
+                  size: data.byteLength,
+                  data: base64,
+                }),
               },
             ],
           };

@@ -104,7 +104,7 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(mailbox, null, 2),
+              text: JSON.stringify(mailbox),
             },
           ],
         };
@@ -153,7 +153,7 @@ export function registerMailboxTools(
             content: [
               {
                 type: 'text' as const,
-                text: JSON.stringify([], null, 2),
+                text: JSON.stringify([]),
               },
             ],
           };
@@ -180,7 +180,7 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(mailboxes, null, 2),
+              text: JSON.stringify(mailboxes),
             },
           ],
         };
@@ -281,16 +281,12 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  mailboxId: created.id,
-                  name: name.trim(),
-                  parentId: parentId || null,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                success: true,
+                mailboxId: created.id,
+                name: name.trim(),
+                parentId: parentId || null,
+              }),
             },
           ],
         };
@@ -433,16 +429,12 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  mailboxId,
-                  oldName: mailbox.name,
-                  newName: newName.trim(),
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                success: true,
+                mailboxId,
+                oldName: mailbox.name,
+                newName: newName.trim(),
+              }),
             },
           ],
         };
@@ -604,15 +596,11 @@ export function registerMailboxTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  success: true,
-                  deletedMailboxId: mailboxId,
-                  deletedMailboxName: mailbox.name,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                success: true,
+                deletedMailboxId: mailboxId,
+                deletedMailboxName: mailbox.name,
+              }),
             },
           ],
         };

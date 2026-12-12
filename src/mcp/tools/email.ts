@@ -141,7 +141,7 @@ export function registerEmailTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(email, null, 2),
+              text: JSON.stringify(email),
             },
           ],
         };
@@ -271,16 +271,12 @@ export function registerEmailTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  total: totalFound,
-                  position,
-                  returned: transformedEmails.length,
-                  emails: transformedEmails,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                total: totalFound,
+                position,
+                returned: transformedEmails.length,
+                emails: transformedEmails,
+              }),
             },
           ],
         };
@@ -358,14 +354,7 @@ export function registerEmailTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify(
-                {
-                  emailId,
-                  mailboxIds,
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({ emailId, mailboxIds }),
             },
           ],
         };
