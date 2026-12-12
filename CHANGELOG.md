@@ -4,6 +4,11 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Changed
+- **Breaking**: `search_emails` gives, for each e-mail, only what a list of results needs: its id, thread, sender, subject, date, whether it is read, flagged or has attachments, its mailbox names and its preview. Its recipients, blob id, mailbox ids and the draft, answered and forwarded flags are left to `get_email`.
+- **Breaking**: `search_emails` cuts the preview of each e-mail to 100 characters at most, the ellipsis included and an emoji counting as one: it ends with its last whole word, unless that keeps less than half of it. `get_email` gives the whole text. With the change above, a page of results on a real mailbox takes a little over half its size (879 to 474 bytes an e-mail), 23 KB instead of 43 for 50 e-mails.
+- `search_emails` asks to narrow the filters (dates, sender, mailbox, words) rather than page through the results, and to page only when every match is needed: it said to ask again whenever more results remained, and a model paged four times for one question.
+
 ## [5.0.0] - 2026-12-12
 
 ### Changed

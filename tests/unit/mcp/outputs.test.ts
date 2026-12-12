@@ -1,7 +1,7 @@
 /**
  * What the tools send the model, as an MCP client receives it from a JMAP server: the text of a
- * mail (its HTML on request), a light list of mailboxes, whether a search has more results, and
- * compact JSON.
+ * mail (its HTML on request), a light list of mailboxes, light search results and whether more
+ * remain, and compact JSON.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -17,6 +17,8 @@ import { fakeJmap, testLogger } from '../../../src/jmap/__tests__/fake-jmap.js';
 
 const TEXT = 'Peux-tu valider le budget ?';
 const HTML = '<p>Peux-tu valider le <b>budget</b> ?</p>';
+/** 122 characters: "définitifs" holds the 99th and the 100th, so the cut goes back to the word before */
+const LONG_PREVIEW = 'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres définitifs du trimestre.';
 
 /** A mail with a text part and an HTML part, as a mail client writes it */
 const MAIL = {
@@ -27,6 +29,7 @@ const MAIL = {
   keywords: { $seen: true },
   from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
   to: [{ name: 'Alice MARTIN', email: 'alice.martin@example.com' }],
+  cc: [{ name: 'Carole PETIT', email: 'carole.petit@example.com' }],
   subject: 'Budget 2027',
   receivedAt: '2026-10-30T13:02:00Z',
   preview: TEXT,
@@ -37,8 +40,8 @@ const MAIL = {
   attachments: [{ partId: '3', blobId: 'att1', type: 'application/pdf', name: 'budget.pdf', size: 1024 }],
 };
 
-/** A mail with an HTML part only, as many newsletters: RFC 8621 lists that part in textBody too */
-const HTML_ONLY = { ...MAIL, id: 'e2', textBody: [{ partId: '1', type: 'text/html' }], htmlBody: [{ partId: '1', type: 'text/html' }] };
+/** A mail with an HTML part only, as many newsletters: RFC 8621 lists that part in textBody too; its preview is a long one */
+const HTML_ONLY = { ...MAIL, id: 'e2', preview: LONG_PREVIEW, textBody: [{ partId: '1', type: 'text/html' }], htmlBody: [{ partId: '1', type: 'text/html' }] };
 
 const MAILS: Record<string, typeof MAIL> = { e1: MAIL, e2: HTML_ONLY };
 const CONTENT: Record<string, string> = { 'text/plain': TEXT, 'text/html': HTML };
@@ -209,6 +212,41 @@ describe('list_mailboxes', () => {
 });
 
 describe('search_emails', () => {
+  it('sends for each mail only what a list of results needs, and leaves the rest to get_email', async () => {
+    const { call } = await connect();
+    const page = JSON.parse(await call('search_emails', { limit: 1 }));
+    expect(page.emails).toEqual([
+      {
+        id: 'e1',
+        threadId: 't1',
+        from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
+        subject: 'Budget 2027',
+        receivedAt: '2026-10-30T13:02:00Z',
+        preview: TEXT,
+        isRead: true,
+        isFlagged: false,
+        hasAttachment: true,
+        mailboxNames: ['Inbox'],
+      },
+    ]);
+  });
+
+  it('does not ask the server for the recipients or the blob of the mails it lists', async () => {
+    const { call, asked } = await connect();
+    await call('search_emails', {});
+    const { properties } = asked('Email/get')[0];
+    for (const property of ['to', 'cc', 'blobId']) expect(properties).not.toContain(property);
+  });
+
+  it('cuts a long preview at the end of a word within 100 characters, and keeps a short one whole', async () => {
+    const { call } = await connect();
+    const page = JSON.parse(await call('search_emails', {}));
+    expect(page.emails.map((mail: { preview: string }) => mail.preview)).toEqual([
+      TEXT,
+      'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres…',
+    ]);
+  });
+
   it('says that more results remain, without a total the server does not give', async () => {
     const { call } = await connect();
     const page = JSON.parse(await call('search_emails', { limit: 1 }));

@@ -7,7 +7,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
-import { transformEmail } from '../../transformers/email.js';
+import { transformEmail, transformEmailSummary } from '../../transformers/email.js';
 import { bodyRequest } from './email-body.js';
 import { buildSearchFilter } from './search-filter.js';
 
@@ -51,17 +51,15 @@ const FULL_EMAIL_PROPERTIES = [
 ] as const;
 
 /**
- * Properties to fetch for email summaries (search_emails).
+ * Properties to fetch for email summaries (search_emails): what it sends, and the mailboxes and
+ * keywords its names and flags come from.
  */
 const SUMMARY_EMAIL_PROPERTIES = [
   'id',
-  'blobId',
   'threadId',
   'mailboxIds',
   'keywords',
   'from',
-  'to',
-  'cc',
   'subject',
   'receivedAt',
   'preview',
@@ -166,7 +164,7 @@ export function registerEmailTools(
     {
       title: 'Search Emails',
       description:
-        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). hasMore says whether more results remain: ask again with position + returned. total, the number of matches, comes only when the server counts them.',
+        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). Each result gives the sender, subject, date, a short preview, whether it is read, flagged or has attachments, and its mailboxes: get_email gives the recipients and the text. hasMore says whether more results remain: narrow the filters (dates, sender, mailbox, words) rather than paging, and ask again with position + returned only when every match is needed. total, the number of matches, comes only when the server counts them.',
       inputSchema: {
         mailboxId: z.string().optional().describe('Filter to emails in this mailbox'),
         from: z.string().optional().describe('Filter by sender email address or name'),
@@ -263,10 +261,7 @@ export function registerEmailTools(
         const emails = found.slice(0, limit).flatMap((id) => byId.get(id) ?? []);
         // Mailbox names help read the results; without them, the ids stay
         const names = new Map(((mailboxResult.ok ? mailboxResult.value.list : undefined) ?? []).map((m) => [m.id, m.name]));
-        const transformedEmails = emails.map((email) => {
-          const simplified = transformEmail(email);
-          return { ...simplified, mailboxNames: simplified.mailboxIds.map((id) => names.get(id) ?? id) };
-        });
+        const transformedEmails = emails.map((email) => transformEmailSummary(email, names));
 
         // only from the server: the JMAP server of Twake gives none, even when asked for one
         const total = queryResult.value.total;

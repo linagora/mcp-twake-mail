@@ -109,6 +109,17 @@ export interface SimplifiedEmail {
 }
 
 /**
+ * An e-mail in a list of results (search_emails): its mailboxes by name and a preview of at most
+ * 100 characters. get_email gives its recipients, the other flags and the body.
+ */
+export type EmailSummary = Pick<
+  SimplifiedEmail,
+  'id' | 'threadId' | 'from' | 'subject' | 'receivedAt' | 'preview' | 'isRead' | 'isFlagged' | 'hasAttachment'
+> & {
+  mailboxNames: string[];
+};
+
+/**
  * Simplified mailbox DTO for MCP tools.
  * Preserves JMAP structure but with cleaner typing. The optional fields are there only when the
  * tool asked the server for them.
