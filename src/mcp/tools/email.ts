@@ -164,7 +164,7 @@ export function registerEmailTools(
     {
       title: 'Search Emails',
       description:
-        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). Each result gives the sender, subject, date, a short preview, whether it is read, flagged or has attachments, and its mailboxes: get_email gives the recipients and the text. hasMore says whether more results remain: ask again with position + returned. total, the number of matches, comes only when the server counts them.',
+        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). Each result gives the sender, subject, date, a short preview, whether it is read, flagged or has attachments, and its mailboxes: get_email gives the recipients and the text. hasMore says whether more results remain: narrow the filters (dates, sender, mailbox, words) rather than paging, and ask again with position + returned only when every match is needed. total, the number of matches, comes only when the server counts them.',
       inputSchema: {
         mailboxId: z.string().optional().describe('Filter to emails in this mailbox'),
         from: z.string().optional().describe('Filter by sender email address or name'),
