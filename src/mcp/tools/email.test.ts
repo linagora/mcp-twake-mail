@@ -207,7 +207,8 @@ describe('registerEmailTools', () => {
         notKeyword: '$seen',
         hasKeyword: '$flagged',
       });
-      expect(queryArgs.limit).toBe(50);
+      // one id more than the page, to tell whether more results remain
+      expect(queryArgs.limit).toBe(51);
       // Email/get reads the ids found by the query in the same request
       expect(requestCall[1][1]['#ids']).toEqual({ resultOf: requestCall[0][2], name: 'Email/query', path: '/ids' });
     });
