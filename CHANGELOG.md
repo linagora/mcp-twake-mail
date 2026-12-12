@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Changed
+- **Breaking**: `search_emails` gives, for each e-mail, only what a list of results needs: its id, thread, sender, subject, date, whether it is read, flagged or has attachments, its mailbox names and its preview. Its recipients, blob id, mailbox ids and the draft, answered and forwarded flags are left to `get_email`.
+
 ## [5.0.0] - 2026-12-12
 
 ### Changed

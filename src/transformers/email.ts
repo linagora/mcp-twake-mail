@@ -3,7 +3,7 @@
  * Implements TRANS-03: keyword to boolean flag conversion.
  */
 import type { Email, EmailAddress as JMAPEmailAddress, EmailBodyPart } from '@linagora/jmap-client-ts';
-import type { SimplifiedEmail, EmailAddress, SimplifiedAttachment } from '../types/dto.js';
+import type { SimplifiedEmail, EmailAddress, SimplifiedAttachment, EmailSummary } from '../types/dto.js';
 
 /** A body part reference (textBody or htmlBody): only its partId and type are read. */
 type JMAPBodyPart = Pick<EmailBodyPart, 'partId' | 'type'>;
@@ -195,4 +195,31 @@ export function transformEmail(jmapEmail: JMAPEmail): SimplifiedEmail {
   }
 
   return result;
+}
+
+/** The JMAP Email properties a list of results is made from (search_emails) */
+type JMAPEmailSummary = Pick<
+  JMAPEmail,
+  'id' | 'threadId' | 'receivedAt' | 'subject' | 'mailboxIds' | 'keywords' | 'from' | 'preview' | 'hasAttachment'
+>;
+
+/**
+ * Transform a JMAP Email to the summary a list of results sends.
+ * @param jmapEmail JMAP Email object, with the properties of a summary
+ * @param names The name of each mailbox, by id: a mailbox without one keeps its id
+ * @returns The e-mail's summary
+ */
+export function transformEmailSummary(jmapEmail: JMAPEmailSummary, names: ReadonlyMap<string, string>): EmailSummary {
+  return {
+    id: jmapEmail.id,
+    threadId: jmapEmail.threadId,
+    from: transformAddresses(jmapEmail.from),
+    subject: jmapEmail.subject,
+    receivedAt: jmapEmail.receivedAt,
+    preview: jmapEmail.preview,
+    isRead: hasKeyword(jmapEmail.keywords, '$seen'),
+    isFlagged: hasKeyword(jmapEmail.keywords, '$flagged'),
+    hasAttachment: jmapEmail.hasAttachment,
+    mailboxNames: convertMailboxIds(jmapEmail.mailboxIds).map((mailboxId) => names.get(mailboxId) ?? mailboxId),
+  };
 }

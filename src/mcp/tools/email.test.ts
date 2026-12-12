@@ -269,7 +269,6 @@ describe('registerEmailTools', () => {
       subject: 'Démonstration',
       from: [{ email: 'bob@x.fr' }],
       to: [{ email: 'me@y' }],
-      cc: [{ email: 'chloe@x.fr' }],
     };
     function answer() {
       jmap.request.mockImplementation(async (calls: [string, Record<string, unknown>, string][]) => ({
@@ -296,7 +295,6 @@ describe('registerEmailTools', () => {
       expect(query.calculateTotal).toBe(true);
       const out = JSON.parse(result.content[0].text);
       expect(out).toMatchObject({ total: 41, position: 20, returned: 1 });
-      expect(out.emails[0].cc).toEqual([{ name: undefined, email: 'chloe@x.fr' }]);
       expect(out.emails[0].mailboxNames).toEqual(['Inbox']);
     });
 

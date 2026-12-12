@@ -1,7 +1,7 @@
 /**
  * What the tools send the model, as an MCP client receives it from a JMAP server: the text of a
- * mail (its HTML on request), a light list of mailboxes, whether a search has more results, and
- * compact JSON.
+ * mail (its HTML on request), a light list of mailboxes, light search results and whether more
+ * remain, and compact JSON.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -27,6 +27,7 @@ const MAIL = {
   keywords: { $seen: true },
   from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
   to: [{ name: 'Alice MARTIN', email: 'alice.martin@example.com' }],
+  cc: [{ name: 'Carole PETIT', email: 'carole.petit@example.com' }],
   subject: 'Budget 2027',
   receivedAt: '2026-10-30T13:02:00Z',
   preview: TEXT,
@@ -209,6 +210,32 @@ describe('list_mailboxes', () => {
 });
 
 describe('search_emails', () => {
+  it('sends for each mail only what a list of results needs, and leaves the rest to get_email', async () => {
+    const { call } = await connect();
+    const page = JSON.parse(await call('search_emails', { limit: 1 }));
+    expect(page.emails).toEqual([
+      {
+        id: 'e1',
+        threadId: 't1',
+        from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
+        subject: 'Budget 2027',
+        receivedAt: '2026-10-30T13:02:00Z',
+        preview: TEXT,
+        isRead: true,
+        isFlagged: false,
+        hasAttachment: true,
+        mailboxNames: ['Inbox'],
+      },
+    ]);
+  });
+
+  it('does not ask the server for the recipients or the blob of the mails it lists', async () => {
+    const { call, asked } = await connect();
+    await call('search_emails', {});
+    const { properties } = asked('Email/get')[0];
+    for (const property of ['to', 'cc', 'blobId']) expect(properties).not.toContain(property);
+  });
+
   it('says that more results remain, without a total the server does not give', async () => {
     const { call } = await connect();
     const page = JSON.parse(await call('search_emails', { limit: 1 }));

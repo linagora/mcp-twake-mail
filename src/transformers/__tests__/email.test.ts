@@ -1,9 +1,10 @@
 /**
- * Tests for email transformer - converts JMAP Email objects to SimplifiedEmail DTOs.
+ * Tests for email transformer - converts JMAP Email objects to SimplifiedEmail DTOs, and to the
+ * summaries a list of results sends.
  * TDD RED phase: These tests define the expected behavior.
  */
 import { describe, it, expect } from 'vitest';
-import { transformEmail } from '../email.js';
+import { transformEmail, transformEmailSummary } from '../email.js';
 
 describe('transformEmail', () => {
   describe('keyword mapping', () => {
@@ -525,6 +526,44 @@ describe('transformEmail', () => {
       expect(out).not.toHaveProperty('messageId');
       expect(out).not.toHaveProperty('inReplyTo');
       expect(out).not.toHaveProperty('references');
+    });
+  });
+});
+
+describe('transformEmailSummary', () => {
+  const NAMES = new Map([['inbox', 'Inbox']]);
+  const base = {
+    id: 'e1',
+    threadId: 't1',
+    mailboxIds: { inbox: true },
+    receivedAt: '2026-10-30T13:02:00Z',
+    subject: 'Budget 2027',
+    from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
+  };
+
+  it('gives the summary a list of results sends: its mailboxes by name', () => {
+    const summary = transformEmailSummary(
+      {
+        ...base,
+        mailboxIds: { inbox: true, archive: false, gone: true },
+        keywords: { $seen: true, $draft: true },
+        preview: 'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres définitifs du trimestre.',
+        hasAttachment: true,
+      },
+      NAMES
+    );
+
+    expect(summary).toEqual({
+      id: 'e1',
+      threadId: 't1',
+      from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
+      subject: 'Budget 2027',
+      receivedAt: '2026-10-30T13:02:00Z',
+      preview: 'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres définitifs du trimestre.',
+      isRead: true,
+      isFlagged: false,
+      hasAttachment: true,
+      mailboxNames: ['Inbox', 'gone'],
     });
   });
 });
