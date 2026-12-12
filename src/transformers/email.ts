@@ -203,6 +203,51 @@ type JMAPEmailSummary = Pick<
   'id' | 'threadId' | 'receivedAt' | 'subject' | 'mailboxIds' | 'keywords' | 'from' | 'preview' | 'hasAttachment'
 >;
 
+/** The most characters of a preview a list of results sends, the ellipsis included */
+const PREVIEW_CHARS = 100;
+
+/** Splits a text into graphemes, the characters a reader sees: an emoji made of several code points is one */
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/**
+ * The characters of a text as a reader counts them.
+ * @param text Any text
+ * @returns Its graphemes, in order
+ */
+function charactersOf(text: string): string[] {
+  return Array.from(GRAPHEMES.segment(text), ({ segment }) => segment);
+}
+
+/**
+ * A cut text without its trailing spaces and the one separator among them: a comma, semicolon,
+ * colon, full stop, exclamation or question mark, ellipsis, dash, or opening bracket or quote.
+ * @param text The text a cut keeps
+ * @returns The text the ellipsis follows
+ */
+function trimEndSeparator(text: string): string {
+  return text.replace(/\s*[,;:.!?…–—«“([{-]?\s*$/u, '');
+}
+
+/**
+ * A preview of at most PREVIEW_CHARS characters, the ellipsis included. A preview that fits stays
+ * whole; a longer one ends with its last whole word, without the separator after it, unless that
+ * keeps less than half of it: it is then cut short.
+ * @param preview The preview the server gives, up to 256 characters
+ * @returns The preview a list of results sends
+ */
+function shortenPreview(preview: string | undefined): string | undefined {
+  if (preview === undefined) return preview;
+  const chars = charactersOf(preview);
+  if (chars.length <= PREVIEW_CHARS) return preview;
+  const maxTextChars = PREVIEW_CHARS - 1;
+  // the character just after the text included, so that a word ending with the text stays whole
+  const lastSpace = chars.slice(0, maxTextChars + 1).map((char) => /\s/.test(char)).lastIndexOf(true);
+  const atWordEnd = trimEndSeparator(chars.slice(0, Math.max(lastSpace, 0)).join(''));
+  const text =
+    charactersOf(atWordEnd).length >= PREVIEW_CHARS / 2 ? atWordEnd : trimEndSeparator(chars.slice(0, maxTextChars).join(''));
+  return `${text}…`;
+}
+
 /**
  * Transform a JMAP Email to the summary a list of results sends.
  * @param jmapEmail JMAP Email object, with the properties of a summary
@@ -216,7 +261,7 @@ export function transformEmailSummary(jmapEmail: JMAPEmailSummary, names: Readon
     from: transformAddresses(jmapEmail.from),
     subject: jmapEmail.subject,
     receivedAt: jmapEmail.receivedAt,
-    preview: jmapEmail.preview,
+    preview: shortenPreview(jmapEmail.preview),
     isRead: hasKeyword(jmapEmail.keywords, '$seen'),
     isFlagged: hasKeyword(jmapEmail.keywords, '$flagged'),
     hasAttachment: jmapEmail.hasAttachment,

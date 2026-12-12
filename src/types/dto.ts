@@ -109,8 +109,8 @@ export interface SimplifiedEmail {
 }
 
 /**
- * An e-mail in a list of results (search_emails): its mailboxes by name. get_email gives its
- * recipients, the other flags and the body.
+ * An e-mail in a list of results (search_emails): its mailboxes by name and a preview of at most
+ * 100 characters. get_email gives its recipients, the other flags and the body.
  */
 export type EmailSummary = Pick<
   SimplifiedEmail,

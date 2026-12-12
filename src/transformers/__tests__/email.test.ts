@@ -541,7 +541,7 @@ describe('transformEmailSummary', () => {
     from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
   };
 
-  it('gives the summary a list of results sends: its mailboxes by name', () => {
+  it('gives the summary a list of results sends: its mailboxes by name and a short preview', () => {
     const summary = transformEmailSummary(
       {
         ...base,
@@ -559,11 +559,56 @@ describe('transformEmailSummary', () => {
       from: [{ name: 'Bob DURAND', email: 'bob.durand@example.com' }],
       subject: 'Budget 2027',
       receivedAt: '2026-10-30T13:02:00Z',
-      preview: 'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres définitifs du trimestre.',
+      preview: 'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres…',
       isRead: true,
       isFlagged: false,
       hasAttachment: true,
       mailboxNames: ['Inbox', 'gone'],
+    });
+  });
+
+  describe('preview', () => {
+    /** The preview a list of results sends for an e-mail whose server preview is the one given */
+    const previewOf = (preview: string) => transformEmailSummary({ ...base, preview }, NAMES).preview;
+
+    it('keeps a preview of exactly 100 characters whole, and cuts a longer one to 100, the ellipsis included', () => {
+      expect(previewOf('x'.repeat(100))).toBe('x'.repeat(100));
+      expect(previewOf('x'.repeat(101))).toBe(`${'x'.repeat(99)}…`);
+    });
+
+    it('cuts inside a long word rather than keep less than 50 characters', () => {
+      expect(previewOf(`Re: https://example.com/reports/${'a'.repeat(100)}`)).toBe(`Re: https://example.com/reports/${'a'.repeat(67)}…`);
+    });
+
+    it('counts an emoji as one character and never cuts one', () => {
+      // a man, a woman and a girl joined into one emoji
+      const family = '\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}';
+      expect(previewOf(`${'a'.repeat(98)}${family}${'b'.repeat(10)}`)).toBe(`${'a'.repeat(98)}${family}…`);
+      expect(previewOf('\u{1F600}'.repeat(60))).toBe('\u{1F600}'.repeat(60));
+    });
+
+    it('ends on a word, not on the punctuation after it', () => {
+      expect(
+        previewOf('Voici le compte rendu de la réunion budgétaire du comité de pilotage de jeudi dernier, naturellement confidentiel.')
+      ).toBe('Voici le compte rendu de la réunion budgétaire du comité de pilotage de jeudi dernier…');
+    });
+
+    it('keeps a mark that is not a separator, such as a percent sign', () => {
+      expect(previewOf(`${'a'.repeat(60)} à 50 % ${'b'.repeat(40)}`)).toBe(`${'a'.repeat(60)} à 50 %…`);
+    });
+
+    it('removes one separator at most, so that a preview is never a bare ellipsis', () => {
+      expect(previewOf(`Hello ${'-'.repeat(49)} ${'x'.repeat(80)}`)).toBe(`Hello ${'-'.repeat(48)}…`);
+      expect(previewOf('.'.repeat(150))).toBe(`${'.'.repeat(98)}…`);
+    });
+
+    it('counts the 50 characters of a cut at a word end once its separator is removed', () => {
+      expect(previewOf(`${'a'.repeat(50)}, ${'b'.repeat(60)}`)).toBe(`${'a'.repeat(50)}…`);
+      expect(previewOf(`${'a'.repeat(49)}, ${'b'.repeat(60)}`)).toBe(`${'a'.repeat(49)}, ${'b'.repeat(48)}…`);
+    });
+
+    it('keeps whole a word that ends at the 99th character', () => {
+      expect(previewOf(`${'a'.repeat(60)} ${'b'.repeat(38)} ${'c'.repeat(20)}`)).toBe(`${'a'.repeat(60)} ${'b'.repeat(38)}…`);
     });
   });
 });

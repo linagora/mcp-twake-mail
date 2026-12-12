@@ -17,6 +17,8 @@ import { fakeJmap, testLogger } from '../../../src/jmap/__tests__/fake-jmap.js';
 
 const TEXT = 'Peux-tu valider le budget ?';
 const HTML = '<p>Peux-tu valider le <b>budget</b> ?</p>';
+/** 122 characters: "définitifs" holds the 99th and the 100th, so the cut goes back to the word before */
+const LONG_PREVIEW = 'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres définitifs du trimestre.';
 
 /** A mail with a text part and an HTML part, as a mail client writes it */
 const MAIL = {
@@ -38,8 +40,8 @@ const MAIL = {
   attachments: [{ partId: '3', blobId: 'att1', type: 'application/pdf', name: 'budget.pdf', size: 1024 }],
 };
 
-/** A mail with an HTML part only, as many newsletters: RFC 8621 lists that part in textBody too */
-const HTML_ONLY = { ...MAIL, id: 'e2', textBody: [{ partId: '1', type: 'text/html' }], htmlBody: [{ partId: '1', type: 'text/html' }] };
+/** A mail with an HTML part only, as many newsletters: RFC 8621 lists that part in textBody too; its preview is a long one */
+const HTML_ONLY = { ...MAIL, id: 'e2', preview: LONG_PREVIEW, textBody: [{ partId: '1', type: 'text/html' }], htmlBody: [{ partId: '1', type: 'text/html' }] };
 
 const MAILS: Record<string, typeof MAIL> = { e1: MAIL, e2: HTML_ONLY };
 const CONTENT: Record<string, string> = { 'text/plain': TEXT, 'text/html': HTML };
@@ -234,6 +236,15 @@ describe('search_emails', () => {
     await call('search_emails', {});
     const { properties } = asked('Email/get')[0];
     for (const property of ['to', 'cc', 'blobId']) expect(properties).not.toContain(property);
+  });
+
+  it('cuts a long preview at the end of a word within 100 characters, and keeps a short one whole', async () => {
+    const { call } = await connect();
+    const page = JSON.parse(await call('search_emails', {}));
+    expect(page.emails.map((mail: { preview: string }) => mail.preview)).toEqual([
+      TEXT,
+      'Bonjour Alice, voici le compte rendu de la réunion budgétaire de jeudi dernier, avec les chiffres…',
+    ]);
   });
 
   it('says that more results remain, without a total the server does not give', async () => {
