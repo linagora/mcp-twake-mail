@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Changed
+- **Breaking**: `get_thread_emails` sends the latest 20 e-mails of a thread (`limit`, 1 to 100), oldest first, with `total` and `returned`, and `omitted` when older ones are left out: it sent them all. Only these are read from the server; `get_thread` gives the ids of all.
+
 ### Fixed
 - **Breaking**: `search_emails` with `subject` keeps only the e-mails whose subject holds every word asked, in any order, whatever their case, accents and punctuation, a phrase between quotes staying whole, as RFC 8621 reads a filter: the JMAP server of Twake splits a word such as "P16", and "PR #163", "Issue #16" and an invoice number came among the results. The server's matches are read by chunks of 100 until a page is full, 500 at most per call, and a page that comes back empty says why. `total`, which would count the e-mails dropped, is left out.
 - **Breaking**: `search_emails` gives `nextPosition`, where to ask for the next page: with `subject`, more e-mails than `returned` may have been read, and `position + returned` no longer gives the next page.

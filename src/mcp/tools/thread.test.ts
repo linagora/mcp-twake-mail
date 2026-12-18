@@ -2,10 +2,12 @@
  * Tests for thread MCP tools - get_thread, get_thread_emails.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { registerThreadTools } from './thread.js';
-import { fakeJmap, type FakeJmap } from '../../jmap/__tests__/fake-jmap.js';
+import { fakeJmap, testLogger, type FakeJmap } from '../../jmap/__tests__/fake-jmap.js';
 import type { Logger } from '../../config/logger.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 // Mock types
 type ToolHandler = (args: Record<string, unknown>) => Promise<{
@@ -346,6 +348,73 @@ describe('registerThreadTools', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain('Error retrieving thread emails');
       expect(result.content[0].text).toContain('Connection timeout');
+    });
+  });
+
+  describe('get_thread_emails, as an MCP client calls it', () => {
+    /** A thread of mails with these texts, oldest first, on a JMAP server that sends the mails asked for */
+    async function threadOf(texts: string[]) {
+      const ids = texts.map((_, i) => `m${i}`);
+      const mail = (id: string) => {
+        const text = texts[ids.indexOf(id)];
+        // a text part only: RFC 8621 lists it in htmlBody too
+        const part = { partId: '1', type: 'text/plain' };
+        return {
+          id,
+          blobId: `b-${id}`,
+          threadId: 't1',
+          mailboxIds: { inbox: true },
+          keywords: {},
+          receivedAt: '2026-11-09T10:00:00Z',
+          subject: 'Thursday',
+          from: [],
+          to: [],
+          textBody: [part],
+          htmlBody: [part],
+          bodyValues: { '1': { value: text } },
+        };
+      };
+      jmap.request.mockImplementation(async (calls) => ({
+        methodResponses: calls.map(([method, args, id]) =>
+          method === 'Thread/get'
+            ? [method, { list: [{ id: 't1', emailIds: ids }], notFound: [] }, id]
+            : [method, { list: (args.ids as string[]).map(mail), notFound: [] }, id]
+        ),
+      }));
+      const server = new McpServer({ name: 't', version: '0' });
+      registerThreadTools(server, jmap.client, testLogger());
+      const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'c', version: '0' });
+      await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+      return async (args: Record<string, unknown> = {}) => {
+        const result = (await client.callTool({ name: 'get_thread_emails', arguments: { threadId: 't1', ...args } })) as {
+          isError?: boolean;
+          content: Array<{ text: string }>;
+        };
+        expect(result.isError, result.content[0].text).toBeFalsy();
+        return JSON.parse(result.content[0].text);
+      };
+    }
+    const asked = () => jmap.request.mock.calls.flatMap(([calls]) => calls).filter(([method]) => method === 'Email/get');
+
+    it('sends the last 20 mails by default, oldest first, and says how many older ones it leaves out', async () => {
+      const call = await threadOf(Array.from({ length: 25 }, (_, i) => `Mail ${i}`));
+
+      const out = await call();
+
+      expect(out).toMatchObject({ threadId: 't1', total: 25, returned: 20, omitted: 5 });
+      expect(out.emails.map((email: { id: string }) => email.id)).toEqual(Array.from({ length: 20 }, (_, i) => `m${i + 5}`));
+      // the older mails are not read
+      expect(asked()[0][1].ids).toHaveLength(20);
+    });
+
+    it('sends every mail of a thread no longer than limit, without omitted', async () => {
+      const call = await threadOf(['First', 'Second', 'Third']);
+
+      const out = await call({ limit: 3 });
+
+      expect(out).toMatchObject({ total: 3, returned: 3 });
+      expect(out).not.toHaveProperty('omitted');
     });
   });
 

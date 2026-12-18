@@ -141,22 +141,30 @@ export function registerThreadTools(
     }
   );
 
-  // get_thread_emails - retrieve all emails in a thread (THREAD-02)
+  // get_thread_emails - retrieve the latest emails of a thread (THREAD-02)
   server.registerTool(
     'get_thread_emails',
     {
       title: 'Get Thread Emails',
-      description: 'Retrieve all emails in a thread with full content, returned in oldest-first order. Their HTML bodies only with includeHtml.',
+      description:
+        'Retrieve the emails of a thread with their content, oldest first: the latest limit ones (20 by default), omitted saying how many older ones are left out; get_thread gives the ids of all. Their HTML bodies only with includeHtml.',
       inputSchema: {
         threadId: z.string().describe('The unique identifier of the thread'),
         includeHtml: z
           .boolean()
           .default(false)
           .describe('Also return the HTML body (htmlBody) of each email, often several times the size of its text. A mail without a text part has its HTML in textBody anyway.'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .default(20)
+          .describe('How many of the latest mails to return (1-100, default 20); omitted says how many older ones are left out'),
       },
       annotations: THREAD_READ_ANNOTATIONS,
     },
-    async ({ threadId, includeHtml }) => {
+    async ({ threadId, includeHtml, limit }) => {
       logger.debug({ threadId }, 'get_thread_emails called');
 
       try {
@@ -207,22 +215,25 @@ export function registerThreadTools(
         }
 
         const thread = threads[0];
-        const emailIds = thread.emailIds;
+        const total = thread.emailIds?.length ?? 0;
+        // the latest mails, oldest first, as Thread/get gives them (RFC 8621)
+        const emailIds = (thread.emailIds ?? []).slice(-limit);
+        const omitted = total - emailIds.length;
 
         // Handle empty thread (no emails)
-        if (!emailIds || emailIds.length === 0) {
+        if (emailIds.length === 0) {
           logger.debug({ threadId }, 'get_thread_emails success (empty thread)');
           return {
             content: [
               {
                 type: 'text' as const,
-                text: JSON.stringify({ threadId, emails: [] }),
+                text: JSON.stringify({ threadId, total, returned: 0, emails: [] }),
               },
             ],
           };
         }
 
-        // Step 2: Get all emails in the thread
+        // Step 2: Get the latest emails of the thread
         const [emailResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/get', {
             accountId,
@@ -262,7 +273,13 @@ export function registerThreadTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify({ threadId, emails: orderedEmails }),
+              text: JSON.stringify({
+                threadId,
+                total,
+                returned: orderedEmails.length,
+                ...(omitted > 0 ? { omitted } : {}),
+                emails: orderedEmails,
+              }),
             },
           ],
         };
