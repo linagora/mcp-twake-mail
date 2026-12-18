@@ -207,8 +207,8 @@ describe('registerEmailTools', () => {
         notKeyword: '$seen',
         hasKeyword: '$flagged',
       });
-      // one id more than the page, to tell whether more results remain
-      expect(queryArgs.limit).toBe(51);
+      // a subject search reads the server's matches by chunks, to drop those without its words
+      expect(queryArgs.limit).toBe(100);
       // Email/get reads the ids found by the query in the same request
       expect(requestCall[1][1]['#ids']).toEqual({ resultOf: requestCall[0][2], name: 'Email/query', path: '/ids' });
     });
@@ -281,7 +281,7 @@ describe('registerEmailTools', () => {
         ),
       }));
     }
-    type Query = [string, { filter: unknown; position: number; calculateTotal: boolean }];
+    type Query = [string, { filter: unknown; position: number; limit: number; calculateTotal: boolean }];
 
     it('searches a participant in every address, pages with position and names the mailboxes', async () => {
       answer();
@@ -292,9 +292,11 @@ describe('registerEmailTools', () => {
       const [, query] = jmap.request.mock.calls[0][0][0] as unknown as Query;
       expect(query.filter).toEqual({ operator: 'OR', conditions: [{ from: 'x.fr' }, { to: 'x.fr' }, { cc: 'x.fr' }, { bcc: 'x.fr' }] });
       expect(query.position).toBe(20);
+      // one id more than the page, to tell whether more results remain
+      expect(query.limit).toBe(21);
       expect(query.calculateTotal).toBe(true);
       const out = JSON.parse(result.content[0].text);
-      expect(out).toMatchObject({ total: 41, position: 20, returned: 1 });
+      expect(out).toMatchObject({ total: 41, position: 20, returned: 1, nextPosition: 21 });
       expect(out.emails[0].mailboxNames).toEqual(['Inbox']);
     });
 
@@ -315,6 +317,114 @@ describe('registerEmailTools', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain('is not a date');
       expect(jmap.request).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('search_emails by subject', () => {
+    type Call = [string, Record<string, unknown>, string];
+    /**
+     * A server holding these subjects, newest first, that matches every one of them and pages like JMAP:
+     * past maxLimit ids, it serves maxLimit and says so (RFC 8620 §5.5)
+     */
+    function mailbox(subjects: string[], maxLimit = Infinity) {
+      const emails = subjects.map((subject, i) => ({
+        id: `e${i}`,
+        threadId: `t${i}`,
+        mailboxIds: { inbox: true },
+        keywords: {},
+        receivedAt: '2026-11-10T10:00:00Z',
+        subject,
+        from: [{ email: 'bob@example.com' }],
+      }));
+      jmap.request.mockImplementation(async (calls: Call[]) => {
+        let found: string[] = [];
+        return {
+          methodResponses: calls.map(([method, args, id]): Call => {
+            if (method === 'Email/query') {
+              const position = (args.position as number) ?? 0;
+              const limit = Math.min(args.limit as number, maxLimit);
+              found = emails.slice(position, position + limit).map((email) => email.id);
+              return [
+                method,
+                { ids: found, position, ...(limit < (args.limit as number) ? { limit } : {}), ...(args.calculateTotal ? { total: emails.length } : {}) },
+                id,
+              ];
+            }
+            if (method === 'Email/get') return [method, { list: emails.filter((email) => found.includes(email.id)) }, id];
+            return [method, { list: [{ id: 'inbox', name: 'Inbox' }] }, id];
+          }),
+        };
+      });
+    }
+    const search = async (args: Record<string, unknown>) => {
+      const result = await registeredTools.get('search_emails')!({ position: 0, limit: 20, ...args });
+      expect(result.isError, result.content[0].text).toBeUndefined();
+      return JSON.parse(result.content[0].text);
+    };
+    const subjects = (out: { emails: Array<{ subject: string }> }) => out.emails.map((email) => email.subject);
+
+    it('drops the e-mails the server matched without the words of the subject', async () => {
+      mailbox(['[P16] Kickoff', 'PR #163', 'Issue #16', 'Facture 1016001901', 'Re: [P16] Kickoff']);
+
+      const out = await search({ subject: 'P16' });
+
+      expect(subjects(out)).toEqual(['[P16] Kickoff', 'Re: [P16] Kickoff']);
+      expect(out).toMatchObject({ position: 0, returned: 2, hasMore: false });
+      // the server's count holds the e-mails dropped
+      expect(out).not.toHaveProperty('total');
+    });
+
+    it('reads on past a page of wrong matches, and says where the next page starts', async () => {
+      mailbox([...Array<string>(30).fill('PR #163'), '[P16] A', '[P16] B', '[P16] C']);
+
+      const out = await search({ subject: 'P16', limit: 2 });
+
+      expect(subjects(out)).toEqual(['[P16] A', '[P16] B']);
+      // the server's position after B: C comes first on the next page
+      expect(out).toMatchObject({ position: 0, returned: 2, hasMore: true, nextPosition: 32 });
+      const next = await search({ subject: 'P16', limit: 2, position: out.nextPosition });
+      expect(subjects(next)).toEqual(['[P16] C']);
+      expect(next).toMatchObject({ hasMore: false });
+    });
+
+    it('stops after 500 e-mails read, saying where to read on', async () => {
+      mailbox([...Array<string>(150).fill('PR #163'), '[P16] A', ...Array<string>(600).fill('PR #163')]);
+
+      const out = await search({ subject: 'P16' });
+
+      expect(subjects(out)).toEqual(['[P16] A']);
+      // the e-mail found past the first chunk has the names of its mailboxes too
+      expect(out.emails[0].mailboxNames).toEqual(['Inbox']);
+      expect(out).toMatchObject({ returned: 1, hasMore: true, nextPosition: 500 });
+      expect(jmap.request).toHaveBeenCalledTimes(5);
+    });
+
+    it('reads on when the server serves fewer ids than asked', async () => {
+      mailbox([...Array<string>(120).fill('PR #163'), '[P16] A'], 50);
+
+      const out = await search({ subject: 'P16' });
+
+      expect(subjects(out)).toEqual(['[P16] A']);
+      expect(out).toMatchObject({ hasMore: false, nextPosition: 121 });
+    });
+
+    it('says why nothing comes back when no subject the server matched holds the words', async () => {
+      mailbox(['PR #163', 'Issue #16']);
+
+      const out = await search({ subject: 'P16' });
+
+      expect(out).toMatchObject({ returned: 0, hasMore: false, emails: [] });
+      expect(out.note).toMatch(/^None of the 2 e-mails the server matched has "P16" in its subject/);
+    });
+
+    it('says where to read on when the first 500 hold none', async () => {
+      mailbox(Array<string>(600).fill('PR #163'));
+
+      const out = await search({ subject: 'P16' });
+
+      expect(out).toMatchObject({ returned: 0, hasMore: true, nextPosition: 500 });
+      expect(out.note).toMatch(/^None of the first 500 e-mails the server matched has "P16" in its subject/);
+      expect(out.note).toContain('position: nextPosition');
     });
   });
 

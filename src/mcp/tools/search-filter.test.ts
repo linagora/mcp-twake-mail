@@ -1,5 +1,49 @@
 import { describe, expect, it } from 'vitest';
-import { buildSearchFilter, utcDate } from './search-filter.js';
+import { buildSearchFilter, subjectMatches, utcDate } from './search-filter.js';
+
+describe('subjectMatches', () => {
+  it('drops a subject where a server that splits P16 found only its digits', () => {
+    for (const subject of ['PR #163', 'Issue #16', 'Facture 1016001901']) {
+      expect(subjectMatches(subject, 'P16'), subject).toBe(false);
+    }
+    expect(subjectMatches('[p16] Kickoff', 'P16')).toBe(true);
+  });
+
+  it('ignores accents, on both sides', () => {
+    expect(subjectMatches('Réunion du lundi', 'reunion')).toBe(true);
+    expect(subjectMatches('Reunion du lundi', 'Réunion')).toBe(true);
+  });
+
+  it('needs every word, in any order and not side by side', () => {
+    expect(subjectMatches('Les Rencontres annuelles 2026', 'rencontres annuelles')).toBe(true);
+    expect(subjectMatches('Annuelles : les rencontres', 'Rencontres  annuelles')).toBe(true);
+    expect(subjectMatches('Rencontres régionales', 'Rencontres annuelles')).toBe(false);
+  });
+
+  it('reads a phrase between quotes as one word, the quotes left out', () => {
+    expect(subjectMatches('Comité de pilotage OSSA', '"comité de pilotage" OSSA')).toBe(true);
+    expect(subjectMatches('Pilotage : comité OSSA', '"comité de pilotage" OSSA')).toBe(false);
+    expect(subjectMatches('Budget de l\'équipe', '\'budget de\'')).toBe(true);
+    expect(subjectMatches('Le "plan" B', '"\\"plan\\" B"')).toBe(true);
+    // outside quotes, an escaped quote opens no phrase
+    expect(subjectMatches('Le "plan" B', '\\"plan\\"')).toBe(true);
+  });
+
+  it('keeps a subject typed otherwise: curly apostrophes, œ, runs of spaces, quotes around a word', () => {
+    expect(subjectMatches('Point sur l’équipe', "l'équipe")).toBe(true);
+    expect(subjectMatches('Meilleurs vœux 2027', 'voeux')).toBe(true);
+    expect(subjectMatches('Comité  de\u00A0pilotage', '"comité de pilotage"')).toBe(true);
+    expect(subjectMatches('Comité de pilotage', '“comité pilotage”')).toBe(true);
+  });
+
+  it('reads punctuation as a space, so that it drops no subject the server rightly matched', () => {
+    expect(subjectMatches('P16 Kickoff', '[P16]')).toBe(true);
+    expect(subjectMatches('RE : budget 2027', 'Re: budget')).toBe(true);
+    expect(subjectMatches('Logs in C:\\Temp', 'C:\\Temp')).toBe(true);
+    expect(subjectMatches('[P16] Kickoff', '"P16 "')).toBe(true);
+    expect(subjectMatches('PR #163', '[P16]')).toBe(false);
+  });
+});
 
 describe('utcDate', () => {
   it('turns a day, a time with an offset or with milliseconds into a UTCDate', () => {
