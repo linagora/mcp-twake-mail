@@ -9,6 +9,7 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import { transformEmail } from '../../transformers/email.js';
 import { bodyRequest } from './email-body.js';
+import { threadBody } from './thread-body.js';
 
 /**
  * Common annotations for read-only thread tools.
@@ -147,13 +148,17 @@ export function registerThreadTools(
     {
       title: 'Get Thread Emails',
       description:
-        'Retrieve the emails of a thread with their content, oldest first: the latest limit ones (20 by default), omitted saying how many older ones are left out; get_thread gives the ids of all. Their HTML bodies only with includeHtml.',
+        'Retrieve the emails of a thread, oldest first: the latest limit ones (20 by default), omitted saying how many older ones are left out; get_thread gives the ids of all. Each body comes without the text it quotes from earlier mails, which the thread holds already, unless includeQuotes: get_email gives one mail whole. Their HTML bodies only with includeHtml.',
       inputSchema: {
         threadId: z.string().describe('The unique identifier of the thread'),
         includeHtml: z
           .boolean()
           .default(false)
           .describe('Also return the HTML body (htmlBody) of each email, often several times the size of its text. A mail without a text part has its HTML in textBody anyway.'),
+        includeQuotes: z
+          .boolean()
+          .default(false)
+          .describe('Keep the text each mail quotes from earlier ones ("> " lines, "On … wrote:" and the original after it, what follows an Outlook separator), which the thread holds already'),
         limit: z
           .number()
           .int()
@@ -164,7 +169,7 @@ export function registerThreadTools(
       },
       annotations: THREAD_READ_ANNOTATIONS,
     },
-    async ({ threadId, includeHtml, limit }) => {
+    async ({ threadId, includeHtml, includeQuotes, limit }) => {
       logger.debug({ threadId }, 'get_thread_emails called');
 
       try {
@@ -265,7 +270,18 @@ export function registerThreadTools(
         const orderedEmails = emailIds
           .map((id) => emailMap.get(id))
           .filter((email): email is NonNullable<typeof email> => email !== undefined)
-          .map((email) => transformEmail(email));
+          .map((email) => {
+            const simplified = transformEmail(email);
+            // a mail without a text part has its HTML in textBody (RFC 8621)
+            const textBodyIsHtml = email.textBody?.[0]?.type?.toLowerCase() === 'text/html';
+            if (simplified.textBody !== undefined) {
+              simplified.textBody = threadBody(simplified.textBody, { html: textBodyIsHtml, includeQuotes });
+            }
+            if (simplified.htmlBody !== undefined) {
+              simplified.htmlBody = threadBody(simplified.htmlBody, { html: true, includeQuotes });
+            }
+            return simplified;
+          });
 
         logger.debug({ threadId, emailCount: orderedEmails.length }, 'get_thread_emails success');
 

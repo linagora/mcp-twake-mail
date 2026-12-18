@@ -352,13 +352,19 @@ describe('registerThreadTools', () => {
   });
 
   describe('get_thread_emails, as an MCP client calls it', () => {
-    /** A thread of mails with these texts, oldest first, on a JMAP server that sends the mails asked for */
-    async function threadOf(texts: string[]) {
-      const ids = texts.map((_, i) => `m${i}`);
+    interface Body {
+      text: string;
+      /** an HTML part only, which RFC 8621 lists in textBody too */
+      htmlOnly?: boolean;
+    }
+    /** A thread of mails with these bodies, oldest first, on a JMAP server that sends the mails asked for */
+    async function threadOf(bodies: Array<string | Body>) {
+      const ids = bodies.map((_, i) => `m${i}`);
       const mail = (id: string) => {
-        const text = texts[ids.indexOf(id)];
-        // a text part only: RFC 8621 lists it in htmlBody too
-        const part = { partId: '1', type: 'text/plain' };
+        const body = bodies[ids.indexOf(id)];
+        const { text, htmlOnly } = typeof body === 'string' ? { text: body, htmlOnly: false } : body;
+        // a single part: RFC 8621 lists it in textBody and in htmlBody
+        const part = { partId: '1', type: htmlOnly ? 'text/html' : 'text/plain' };
         return {
           id,
           blobId: `b-${id}`,
@@ -415,6 +421,29 @@ describe('registerThreadTools', () => {
 
       expect(out).toMatchObject({ total: 3, returned: 3 });
       expect(out).not.toHaveProperty('omitted');
+    });
+
+    const REPLY = 'Yes, Thursday works.\n\nOn Mon, Nov 9, 2026 at 10:00 AM Alice <alice@example.com> wrote:\n> Can we meet on Thursday?';
+    const HTML_REPLY = '<p>Yes.</p><blockquote type="cite"><p>Can we meet on Thursday?</p></blockquote>';
+
+    it('sends each mail without the text it quotes, a text part or an HTML one', async () => {
+      const call = await threadOf(['Can we meet on Thursday?', REPLY, { text: HTML_REPLY, htmlOnly: true }]);
+
+      const { emails } = await call();
+
+      expect(emails.map((email: { textBody: string }) => email.textBody)).toEqual([
+        'Can we meet on Thursday?',
+        'Yes, Thursday works.\n\n[quoted text removed: includeQuotes: true or get_email gives it]',
+        '<p>Yes.</p>[quoted text removed: includeQuotes: true or get_email gives it]',
+      ]);
+    });
+
+    it('sends the text it quotes with includeQuotes', async () => {
+      const call = await threadOf([REPLY, { text: HTML_REPLY, htmlOnly: true }]);
+
+      const { emails } = await call({ includeQuotes: true });
+
+      expect(emails.map((email: { textBody: string }) => email.textBody)).toEqual([REPLY, HTML_REPLY]);
     });
   });
 
