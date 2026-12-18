@@ -1,7 +1,10 @@
 /**
  * The body of each mail of a thread as get_thread_emails sends it: without the text it quotes from
- * earlier mails, which the thread holds already, unless asked.
+ * earlier mails, which the thread holds already, unless asked, and cut after the characters it may
+ * keep.
  */
+
+import { charactersOf } from '../../transformers/email.js';
 
 /** What stands where quoted text was removed: the first time with where to read it, then short */
 const MARKER = '[quoted text removed: includeQuotes: true or get_email gives it]';
@@ -116,14 +119,27 @@ function elementEnd(html: string, start: number, name: string): number {
   return html.length;
 }
 
+/** A body cut after maxChars characters as a reader counts them, with how many it leaves out and where to read them */
+function cutAfter(body: string, maxChars: number): string {
+  // a character a reader sees is one code unit or more
+  if (body.length <= maxChars) return body;
+  const chars = charactersOf(body);
+  if (chars.length <= maxChars) return body;
+  return `${chars.slice(0, maxChars).join('')}\n[… ${chars.length - maxChars} more characters: get_email gives the whole text]`;
+}
+
 /**
- * A body of a mail as a thread sends it: without the text it quotes, unless asked.
+ * A body of a mail as a thread sends it: without the text it quotes unless asked, then cut after
+ * maxChars characters.
  * @param body The text or HTML of a mail
- * @param options html: the body is HTML; includeQuotes: keep the text it quotes
+ * @param options html: the body is HTML; includeQuotes: keep the text it quotes; maxChars: the most characters it keeps
  */
-export function threadBody(body: string, { html, includeQuotes }: { html: boolean; includeQuotes: boolean }): string {
-  if (includeQuotes) return body;
-  return html ? stripHtmlQuotes(body) : stripQuotes(body);
+export function threadBody(
+  body: string,
+  { html, includeQuotes, maxChars }: { html: boolean; includeQuotes: boolean; maxChars: number }
+): string {
+  const unquoted = includeQuotes ? body : html ? stripHtmlQuotes(body) : stripQuotes(body);
+  return cutAfter(unquoted, maxChars);
 }
 
 /**

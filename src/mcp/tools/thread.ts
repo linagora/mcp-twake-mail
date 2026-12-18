@@ -148,7 +148,7 @@ export function registerThreadTools(
     {
       title: 'Get Thread Emails',
       description:
-        'Retrieve the emails of a thread, oldest first: the latest limit ones (20 by default), omitted saying how many older ones are left out; get_thread gives the ids of all. Each body comes without the text it quotes from earlier mails, which the thread holds already, unless includeQuotes: get_email gives one mail whole. Their HTML bodies only with includeHtml.',
+        'Retrieve the emails of a thread, oldest first: the latest limit ones (20 by default), omitted saying how many older ones are left out; get_thread gives the ids of all. Each body comes without the text it quotes from earlier mails, which the thread holds already, unless includeQuotes, and cut after maxBodyChars characters (5000 by default): get_email gives one mail whole. Their HTML bodies only with includeHtml.',
       inputSchema: {
         threadId: z.string().describe('The unique identifier of the thread'),
         includeHtml: z
@@ -159,6 +159,13 @@ export function registerThreadTools(
           .boolean()
           .default(false)
           .describe('Keep the text each mail quotes from earlier ones ("> " lines, "On … wrote:" and the original after it, what follows an Outlook separator), which the thread holds already'),
+        maxBodyChars: z
+          .number()
+          .int()
+          .min(200)
+          .max(100000)
+          .default(5000)
+          .describe('The most characters of each body, the quotes removed first (200-100000, default 5000): a longer one says how many it leaves out'),
         limit: z
           .number()
           .int()
@@ -169,7 +176,7 @@ export function registerThreadTools(
       },
       annotations: THREAD_READ_ANNOTATIONS,
     },
-    async ({ threadId, includeHtml, includeQuotes, limit }) => {
+    async ({ threadId, includeHtml, includeQuotes, maxBodyChars, limit }) => {
       logger.debug({ threadId }, 'get_thread_emails called');
 
       try {
@@ -275,10 +282,10 @@ export function registerThreadTools(
             // a mail without a text part has its HTML in textBody (RFC 8621)
             const textBodyIsHtml = email.textBody?.[0]?.type?.toLowerCase() === 'text/html';
             if (simplified.textBody !== undefined) {
-              simplified.textBody = threadBody(simplified.textBody, { html: textBodyIsHtml, includeQuotes });
+              simplified.textBody = threadBody(simplified.textBody, { html: textBodyIsHtml, includeQuotes, maxChars: maxBodyChars });
             }
             if (simplified.htmlBody !== undefined) {
-              simplified.htmlBody = threadBody(simplified.htmlBody, { html: true, includeQuotes });
+              simplified.htmlBody = threadBody(simplified.htmlBody, { html: true, includeQuotes, maxChars: maxBodyChars });
             }
             return simplified;
           });

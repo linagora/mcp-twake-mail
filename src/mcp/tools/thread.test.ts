@@ -445,6 +445,28 @@ describe('registerThreadTools', () => {
 
       expect(emails.map((email: { textBody: string }) => email.textBody)).toEqual([REPLY, HTML_REPLY]);
     });
+
+    it('cuts each body after maxBodyChars characters, 5000 by default, an emoji counting as one', async () => {
+      const family = '👩‍👩‍👧';
+      const call = await threadOf(['a'.repeat(5003), family.repeat(250)]);
+
+      const byDefault = await call();
+      expect(byDefault.emails[0].textBody).toBe(`${'a'.repeat(5000)}\n[… 3 more characters: get_email gives the whole text]`);
+      expect(byDefault.emails[1].textBody).toBe(family.repeat(250));
+
+      const shorter = await call({ maxBodyChars: 200 });
+      expect(shorter.emails[1].textBody).toBe(`${family.repeat(200)}\n[… 50 more characters: get_email gives the whole text]`);
+    });
+
+    it('cuts after removing the quotes, and cuts the HTML asked for too', async () => {
+      const quoted = `${'b'.repeat(150)}\n\nOn Mon, Alice wrote:\n> ${'c'.repeat(500)}`;
+      const call = await threadOf([quoted, 'd'.repeat(300)]);
+
+      const { emails } = await call({ maxBodyChars: 250, includeHtml: true });
+
+      expect(emails[0].textBody).toBe(`${'b'.repeat(150)}\n\n[quoted text removed: includeQuotes: true or get_email gives it]`);
+      expect(emails[1].htmlBody).toBe(`${'d'.repeat(250)}\n[… 50 more characters: get_email gives the whole text]`);
+    });
   });
 
   describe('tool registration', () => {

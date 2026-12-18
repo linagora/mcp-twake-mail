@@ -214,7 +214,7 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
  * @param text Any text
  * @returns Its graphemes, in order
  */
-function charactersOf(text: string): string[] {
+export function charactersOf(text: string): string[] {
   return Array.from(GRAPHEMES.segment(text), ({ segment }) => segment);
 }
 
