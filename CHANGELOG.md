@@ -4,6 +4,8 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-18
+
 ### Changed
 - **Breaking**: `get_thread_emails` sends the latest 20 e-mails of a thread (`limit`, 1 to 100), oldest first, with `total` and `returned`, and `omitted` when older ones are left out: it sent them all. Only these are read from the server; `get_thread` gives the ids of all.
 - **Breaking**: `get_thread_emails` sends each body without the text it quotes from earlier e-mails, which the thread holds already: the `>` lines and the "On … wrote:" or "Le … a écrit :" line before them, what follows such a line when the original comes after it without `>`, what follows an Outlook separator, and in an HTML body without a text part its blockquotes and the quote Gmail writes. A marker stands in their place, and the answers between quoted lines stay. `includeQuotes: true` keeps them.
