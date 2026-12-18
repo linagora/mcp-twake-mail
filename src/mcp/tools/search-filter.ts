@@ -1,5 +1,6 @@
 /**
- * The JMAP Email/query filter of search_emails (RFC 8621 §4.4.1).
+ * The JMAP Email/query filter of search_emails (RFC 8621 §4.4.1), and the check of the subjects it
+ * matched.
  */
 
 const ISO_8601 = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -55,4 +56,39 @@ export function buildSearchFilter(i: SearchInput): Record<string, unknown> | und
   const anyOf = who ? { operator: 'OR', conditions: [{ from: who }, { to: who }, { cc: who }, { bcc: who }] } : undefined;
   if (!anyOf) return Object.keys(f).length ? f : undefined;
   return Object.keys(f).length ? { operator: 'AND', conditions: [f, anyOf] } : anyOf;
+}
+
+/**
+ * A text as a subject and the words of a filter are compared: lower case, without accents, œ and æ as two
+ * letters, and only its letters and digits, anything else between them read as one space. A bracket, a
+ * colon, a quote or a backslash then drops no subject the server matched.
+ */
+function comparable(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/œ/g, 'oe')
+    .replace(/æ/g, 'ae')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** A phrase between double or single quotes, in which a backslash escapes a quote, or a word */
+const FILTER_WORD = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S+)/g;
+
+/** The words of a filter as RFC 8621 §4.4.1 reads them: split at spaces, a phrase between quotes being one */
+function filterWords(filter: string): string[] {
+  return [...filter.matchAll(FILTER_WORD)].map(([, double, single, word]) => comparable(double ?? single ?? word)).filter(Boolean);
+}
+
+/**
+ * Whether a subject holds every word of a subject filter, in any order, whatever their case, accents and
+ * punctuation.
+ * The server may match a part of a word only: the JMAP server of Twake splits "P16" and finds "16" in
+ * "PR #163".
+ */
+export function subjectMatches(subject: string | null | undefined, filter: string): boolean {
+  const text = comparable(subject ?? '');
+  return filterWords(filter).every((word) => text.includes(word));
 }

@@ -9,7 +9,9 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import { transformEmail, transformEmailSummary } from '../../transformers/email.js';
 import { bodyRequest } from './email-body.js';
-import { buildSearchFilter } from './search-filter.js';
+import { buildSearchFilter, subjectMatches } from './search-filter.js';
+import type { EmailSummary } from '../../types/dto.js';
+import type { RequestBuilder } from '@linagora/jmap-client-ts';
 
 /**
  * Common annotations for read-only email tools.
@@ -65,6 +67,19 @@ const SUMMARY_EMAIL_PROPERTIES = [
   'preview',
   'hasAttachment',
 ] as const;
+
+/** A subject search reads the server's matches by chunks of this many, as some do not hold its words */
+const SUBJECT_CHUNK = 100;
+/** and this many at most in a call, the page full or not: hasMore and nextPosition then say where to read on */
+const SUBJECT_BUDGET = 500;
+
+/** Why a subject search returns nothing though the server matched e-mails, and what to do */
+function noSubjectMatch(subject: string, read: number, exhausted: boolean): string {
+  const why = `has "${subject}" in its subject (every word, in any order): its search also matches parts of words, left out here.`;
+  return exhausted
+    ? `None of the ${read} e-mails the server matched ${why} Try other words or other filters (from, participant, after, mailboxId).`
+    : `None of the first ${read} e-mails the server matched ${why} Narrow the search with other filters (from, participant, after, mailboxId), or ask again with position: nextPosition to read the next ${SUBJECT_BUDGET}.`;
+}
 
 /**
  * Register email MCP tools with the server.
@@ -164,7 +179,7 @@ export function registerEmailTools(
     {
       title: 'Search Emails',
       description:
-        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). Each result gives the sender, subject, date, a short preview, whether it is read, flagged or has attachments, and its mailboxes: get_email gives the recipients and the text. hasMore says whether more results remain: narrow the filters (dates, sender, mailbox, words) rather than paging, and ask again with position + returned only when every match is needed. total, the number of matches, comes only when the server counts them.',
+        'Search emails with filters. Returns a list of matching emails sorted by date (newest first). Each result gives the sender, subject, date, a short preview, whether it is read, flagged or has attachments, and its mailboxes: get_email gives the recipients and the text. hasMore says whether more results remain: narrow the filters (dates, sender, mailbox, words) rather than paging, and ask again with position: nextPosition only when every match is needed. total, the number of matches, comes only when the server counts them, and never with subject. With subject, the e-mails the server matches are read 500 at most per call to keep those whose subject holds every word, so a page may come back short, or empty with a note, while hasMore is true.',
       inputSchema: {
         mailboxId: z.string().optional().describe('Filter to emails in this mailbox'),
         from: z.string().optional().describe('Filter by sender email address or name'),
@@ -175,7 +190,10 @@ export function registerEmailTools(
           .string()
           .optional()
           .describe('An address, name or domain found in From, To, Cc or Bcc: all your exchanges with someone, in every mailbox'),
-        subject: z.string().optional().describe('Filter by subject text'),
+        subject: z
+          .string()
+          .optional()
+          .describe('Words the subject holds, every one, in any order, whatever their case, accents and punctuation; a phrase between quotes stays whole'),
         text: z.string().optional().describe('Full-text search in email body'),
         before: z.string().optional().describe('Filter to emails received before this date (ISO 8601; a date alone is midnight UTC, a time without offset is UTC)'),
         after: z.string().optional().describe('Filter to emails received after this date (ISO 8601; a date alone is midnight UTC, a time without offset is UTC)'),
@@ -195,6 +213,8 @@ export function registerEmailTools(
     },
     async (args) => {
       const { limit, position } = args;
+      // The server may match a part of a word: its matches are checked against the words of the subject
+      const subject = args.subject?.trim() ? args.subject : undefined;
 
       logger.debug({ args }, 'search_emails called');
 
@@ -208,65 +228,95 @@ export function registerEmailTools(
       try {
         const accountId = jmapClient.getPrimaryAccountId();
 
+        // Without a subject, one read of limit + 1 ids tells whether more results remain. With one, the
+        // server's matches are read by chunks, keeping those whose subject holds its words, until limit + 1
+        // are kept, the server has no more or SUBJECT_BUDGET were read.
+        const chunk = subject ? SUBJECT_CHUNK : limit + 1;
+        const budget = subject ? SUBJECT_BUDGET : chunk;
         // Use back-reference pattern: Email/query -> Email/get with '#ids'
-        const [queryResult, getResult, mailboxResult] = await jmapClient.requestSettled((b) => {
+        const readChunk = (b: RequestBuilder, at: number) => {
           const query = b.call('Email/query', {
             accountId,
             filter,
             sort: [{ property: 'receivedAt', isAscending: false }],
-            position,
-            // one id more than the page, to tell whether more results remain
-            limit: limit + 1,
-            calculateTotal: true,
+            position: at,
+            limit: chunk,
+            // the server's count would hold the e-mails a subject search drops
+            calculateTotal: !subject,
           });
-          return [
-            query,
-            b.call('Email/get', { accountId, '#ids': query.ref('/ids'), properties: SUMMARY_EMAIL_PROPERTIES }),
-            b.call('Mailbox/get', { accountId, properties: ['id', 'name'] }),
-          ];
-        });
+          return [query, b.call('Email/get', { accountId, '#ids': query.ref('/ids'), properties: SUMMARY_EMAIL_PROPERTIES })] as const;
+        };
 
-        // Check query response
-        if (!queryResult.ok) {
-          logger.error({ error: queryResult.error }, 'JMAP query error in search_emails');
-          return {
-            isError: true,
-            content: [
-              {
-                type: 'text' as const,
-                text: `Search failed: ${errorText(queryResult.error)}`,
-              },
-            ],
-          };
-        }
-
-        // Check get response
-        if (!getResult.ok) {
-          logger.error({ error: getResult.error }, 'JMAP get error in search_emails');
-          return {
-            isError: true,
-            content: [
-              {
-                type: 'text' as const,
-                text: `Failed to fetch email details: ${errorText(getResult.error)}`,
-              },
-            ],
-          };
-        }
-
-        // the page: the first `limit` ids, in the order of the query (Email/get may answer in another)
-        const found = queryResult.value.ids;
-        const hasMore = found.length > limit;
-        const byId = new Map((getResult.value.list || []).map((email) => [email.id, email]));
-        const emails = found.slice(0, limit).flatMap((id) => byId.get(id) ?? []);
+        // the first chunk, with the names of the mailboxes
+        const [firstQuery, firstGet, mailboxResult] = await jmapClient.requestSettled(
+          (b) => [...readChunk(b, position), b.call('Mailbox/get', { accountId, properties: ['id', 'name'] })] as const
+        );
         // Mailbox names help read the results; without them, the ids stay
         const names = new Map(((mailboxResult.ok ? mailboxResult.value.list : undefined) ?? []).map((m) => [m.id, m.name]));
-        const transformedEmails = emails.map((email) => transformEmailSummary(email, names));
-
         // only from the server: the JMAP server of Twake gives none, even when asked for one
-        const total = queryResult.value.total;
+        const total = firstQuery.ok && !subject ? firstQuery.value.total : undefined;
 
-        logger.debug({ count: transformedEmails.length, total }, 'search_emails success');
+        // each kept e-mail with the server position after it
+        const kept: Array<{ email: EmailSummary; nextPosition: number }> = [];
+        // where the next read starts: an e-mail deleted since the query takes no place in the next one
+        let next = position;
+        let read = 0;
+        let exhausted = false;
+        let chunkResults: readonly [typeof firstQuery, typeof firstGet] = [firstQuery, firstGet];
+        for (;;) {
+          const [queryResult, getResult] = chunkResults;
+
+          // Check query response
+          if (!queryResult.ok) {
+            logger.error({ error: queryResult.error }, 'JMAP query error in search_emails');
+            return {
+              isError: true,
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Search failed: ${errorText(queryResult.error)}`,
+                },
+              ],
+            };
+          }
+
+          // Check get response
+          if (!getResult.ok) {
+            logger.error({ error: getResult.error }, 'JMAP get error in search_emails');
+            return {
+              isError: true,
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Failed to fetch email details: ${errorText(getResult.error)}`,
+                },
+              ],
+            };
+          }
+
+          // in the order of the query (Email/get may answer in another)
+          const found = queryResult.value.ids;
+          const byId = new Map((getResult.value.list || []).map((email) => [email.id, email]));
+          for (const email of found.flatMap((id) => byId.get(id) ?? [])) {
+            next += 1;
+            if (!subject || subjectMatches(email.subject, subject)) {
+              kept.push({ email: transformEmailSummary(email, names), nextPosition: next });
+            }
+          }
+          read += found.length;
+          // fewer ids than the server serves at most: it has no more (it says its limit when lower than asked)
+          exhausted = found.length < (queryResult.value.limit ?? chunk);
+          if (kept.length > limit || exhausted || read >= budget) break;
+          chunkResults = await jmapClient.requestSettled((b) => readChunk(b, next));
+        }
+
+        const page = kept.slice(0, limit);
+        // a kept e-mail remains, or the reads stopped before the server had no more
+        const hasMore = kept.length > limit || !exhausted;
+        // an empty page says why when the server matched e-mails the subject then dropped
+        const note = subject && read > 0 && kept.length === 0 ? noSubjectMatch(subject, read, exhausted) : undefined;
+
+        logger.debug({ count: page.length, total }, 'search_emails success');
 
         return {
           content: [
@@ -275,9 +325,12 @@ export function registerEmailTools(
               text: JSON.stringify({
                 ...(total !== undefined ? { total } : {}),
                 position,
-                returned: transformedEmails.length,
+                returned: page.length,
                 hasMore,
-                emails: transformedEmails,
+                // after the last e-mail returned when a kept one remains, else after the last one read
+                nextPosition: kept.length > limit ? page[page.length - 1].nextPosition : next,
+                ...(note ? { note } : {}),
+                emails: page.map(({ email }) => email),
               }),
             },
           ],
