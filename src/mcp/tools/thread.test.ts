@@ -375,16 +375,21 @@ describe('registerThreadTools', () => {
           subject: 'Thursday',
           from: [],
           to: [],
+          // a plain text fragment of the body, which the server writes (RFC 8621 §4.1.4)
+          preview: text.slice(0, 256),
           textBody: [part],
           htmlBody: [part],
           bodyValues: { '1': { value: text } },
         };
       };
+      /** What the server sends of a mail: the properties asked for, and its id (RFC 8620 §5.1) */
+      const onlyAsked = (email: object, properties: string[] | undefined) =>
+        properties ? Object.fromEntries(Object.entries(email).filter(([name]) => name === 'id' || properties.includes(name))) : email;
       jmap.request.mockImplementation(async (calls) => ({
         methodResponses: calls.map(([method, args, id]) =>
           method === 'Thread/get'
             ? [method, { list: [{ id: 't1', emailIds: ids }], notFound: [] }, id]
-            : [method, { list: (args.ids as string[]).map(mail), notFound: [] }, id]
+            : [method, { list: (args.ids as string[]).map((emailId) => onlyAsked(mail(emailId), args.properties as string[] | undefined)), notFound: [] }, id]
         ),
       }));
       const server = new McpServer({ name: 't', version: '0' });
@@ -466,6 +471,15 @@ describe('registerThreadTools', () => {
 
       expect(emails[0].textBody).toBe(`${'b'.repeat(150)}\n\n[quoted text removed: includeQuotes: true or get_email gives it]`);
       expect(emails[1].htmlBody).toBe(`${'d'.repeat(250)}\n[… 50 more characters: get_email gives the whole text]`);
+    });
+
+    it('sends each mail without its preview, which repeats the start of its body', async () => {
+      const call = await threadOf(['Can we meet on Thursday?']);
+
+      const { emails } = await call();
+
+      expect(emails[0].textBody).toBe('Can we meet on Thursday?');
+      expect(emails[0]).not.toHaveProperty('preview');
     });
   });
 

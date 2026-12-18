@@ -22,7 +22,8 @@ const THREAD_READ_ANNOTATIONS: ToolAnnotations = {
 };
 
 /**
- * Properties to fetch for full email content in thread context; htmlBody only with includeHtml.
+ * Properties to fetch for full email content in thread context; htmlBody only with includeHtml. No
+ * preview: it repeats the start of the body.
  */
 const FULL_EMAIL_PROPERTIES = [
   'id',
@@ -38,7 +39,6 @@ const FULL_EMAIL_PROPERTIES = [
   'subject',
   'receivedAt',
   'sentAt',
-  'preview',
   'hasAttachment',
   'size',
   'bodyValues',
