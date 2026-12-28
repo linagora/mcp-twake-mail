@@ -10,6 +10,9 @@ updates:
       # compiler that emits the published JS: move to it on purpose, not in a dev bump.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # @inquirer/prompts 9 dropped Node.js 20, which this package still supports.
+      - dependency-name: "@inquirer/prompts"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: development
