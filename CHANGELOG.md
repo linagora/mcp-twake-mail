@@ -6,6 +6,7 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ### Added
 - The labels of Twake Mail: `add_label`, `remove_label`, `batch_add_label` and `batch_remove_label` take `label`, the name Twake Mail shows, whatever its case. Only the label changes: the e-mail stays in its folder, read or not. A name that no label has is refused with the ones there are, and no label is made. `mailboxId`, the ID of a folder, still works in its place.
+- `get_email`, `search_emails`, `get_thread_emails` and `get_email_labels` give the labels of an e-mail by name, in `labels`, when it has some.
 
 ### Changed
 - The signature and the quoted original are written in the blocks Twake Mail makes for its own: in a draft opened there, the signature folds, and changes with the sending identity. A signature or a quote that the original held stays plain content of the quote. The signature is no longer grey.

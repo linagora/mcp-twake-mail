@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Email, PatchObject } from '@linagora/jmap-client-ts';
 import { LINAGORA_CAPABILITIES } from '@linagora/jmap-client-ts/linagora';
+import type { Logger } from '../../config/logger.js';
 import { errorText, type JmapClient } from '../../jmap/client.js';
 import { approverFor } from '../approval.js';
 
@@ -66,4 +67,26 @@ export async function labelChange(
   // a JSON pointer: RFC 8620 §5.3, RFC 6901 §3
   const keyword = label.keyword.replace(/~/g, '~0').replace(/\//g, '~1');
   return { patch: { [`keywords/${keyword}`]: value }, label: label.displayName, shown: async () => label.displayName };
+}
+
+/** The keywords that are no labels: the flags an e-mail is given with. */
+const FLAGS = new Set(['$seen', '$flagged', '$draft', '$answered', '$forwarded']);
+
+/**
+ * The names of the labels that e-mails have, by keyword. The server is asked only when an e-mail
+ * may have one, and an e-mail is given without them when they cannot be read.
+ */
+export async function labelNames(
+  jmap: JmapClient,
+  logger: Logger,
+  emails: { keywords?: Record<string, boolean> }[]
+): Promise<ReadonlyMap<string, string>> {
+  const mayHaveSome = emails.some(({ keywords }) => Object.keys(keywords ?? {}).some((keyword) => !FLAGS.has(keyword)));
+  if (!mayHaveSome || !jmap.hasCapability(LINAGORA_CAPABILITIES.labels)) return new Map();
+  try {
+    return new Map((await allLabels(jmap)).map((l) => [l.keyword, l.displayName]));
+  } catch (error) {
+    logger.warn({ error: errorText(error) }, 'The names of the labels could not be read');
+    return new Map();
+  }
 }

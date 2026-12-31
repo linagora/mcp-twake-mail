@@ -1,10 +1,12 @@
-/** The labels of Twake Mail: put on e-mails and taken off by the tools that write. */
+/** The labels of Twake Mail: put on e-mails and taken off by the tools that write, given by the ones that read. */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeJmap, sessionDocument, testLogger, type FakeJmap, type MethodCall } from '../../jmap/__tests__/fake-jmap.js';
 import { setApprover } from '../approval.js';
 import { registerBatchOperationTools } from './batch-operations.js';
 import { registerEmailOperationTools } from './email-operations.js';
+import { registerEmailTools } from './email.js';
+import { registerThreadTools } from './thread.js';
 
 const LABELS = 'com:linagora:params:jmap:labels';
 const TO_ANSWER = { id: 'l1', displayName: 'À répondre', keyword: '9f1b12-b35a', color: '#ff0000', readOnly: false };
@@ -18,6 +20,7 @@ describe('labels', () => {
   let tools: Map<string, Handler>;
   /** what the account holds */
   let labels: object[];
+  let keywords: Record<string, boolean>;
   let prompts: string[];
 
   async function register(capabilities: Record<string, unknown> = { [LABELS]: { version: 2 } }, mode: 'client' | 'elicit' = 'client') {
@@ -25,7 +28,9 @@ describe('labels', () => {
     jmap.request.mockImplementation((calls) => ({
       methodResponses: calls.map(([name, args, id]): MethodCall => {
         if (name === 'Label/get') return [name, { list: labels }, id];
-        if (name === 'Email/get') return [name, { list: [{ ...EMAIL }] }, id];
+        if (name === 'Email/query') return [name, { ids: ['e1'], position: 0 }, id];
+        if (name === 'Email/get') return [name, { list: [{ ...EMAIL, keywords }] }, id];
+        if (name === 'Thread/get') return [name, { list: [{ id: 't1', emailIds: ['e1'] }] }, id];
         if (name === 'Mailbox/get') return [name, { list: [{ id: 'inbox', name: 'Inbox' }] }, id];
         return [name, { updated: Object.fromEntries(Object.keys((args.update ?? {}) as object).map((e) => [e, null])) }, id];
       }),
@@ -43,6 +48,8 @@ describe('labels', () => {
       },
     } as unknown as McpServer;
     setApprover(server, { mode, language: 'en', timeoutMs: 1000 });
+    registerEmailTools(server, jmap.client, testLogger());
+    registerThreadTools(server, jmap.client, testLogger());
     registerEmailOperationTools(server, jmap.client, testLogger());
     registerBatchOperationTools(server, jmap.client, testLogger());
   }
@@ -54,6 +61,7 @@ describe('labels', () => {
 
   beforeEach(async () => {
     labels = [TO_ANSWER, TO_DO];
+    keywords = { $seen: true };
     await register();
   });
 
@@ -121,6 +129,36 @@ describe('labels', () => {
     await call('add_label', { emailId: 'e1', label: 'Urgent' });
     expect(prompts).toHaveLength(1);
     expect(asked('Email/set')).toHaveLength(1);
+  });
+
+  it('gives the labels of an e-mail by name, and asks for the names only when it has some', async () => {
+    const reads = [
+      ['get_email', { emailId: 'e1' }],
+      ['get_email_labels', { emailId: 'e1' }],
+      ['get_thread_emails', { threadId: 't1', limit: 20, maxBodyChars: 5000 }],
+      ['search_emails', { limit: 20, position: 0 }],
+    ] as const;
+    for (const [tool, args] of reads) {
+      keywords = { $seen: true };
+      await register();
+      expect((await call(tool, args)).text, tool).not.toContain('"labels":["');
+      expect(asked('Label/get'), tool).toEqual([]);
+      // the keyword of another mail app is no label
+      keywords = { $seen: true, nonjunk: true, '9f1b12-b35a': true };
+      expect((await call(tool, args)).text, tool).toContain('"labels":["À répondre"]');
+    }
+  });
+
+  it('gives an e-mail all the same when its labels have no names to give', async () => {
+    keywords = { nonjunk: true };
+    expect((await call('get_email', { emailId: 'e1' })).text).not.toContain('labels');
+    await register({});
+    expect((await call('get_email', { emailId: 'e1' })).text).toContain('"subject":"Budget"');
+    expect(asked('Label/get')).toEqual([]);
+    await register();
+    const answer = jmap.request.getMockImplementation()!;
+    jmap.request.mockImplementation((calls, using) => (calls[0][0] === 'Label/get' ? new Response('', { status: 500 }) : answer(calls, using)));
+    expect(await call('get_email', { emailId: 'e1' })).toMatchObject({ text: expect.stringContaining('"subject":"Budget"'), isError: false });
   });
 
   it('says in its tools that a label is named, and leaves the folder of the e-mail alone', () => {

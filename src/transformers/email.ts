@@ -50,6 +50,12 @@ function hasKeyword(keywords: Record<string, boolean> | undefined, keyword: stri
   return keywords?.[keyword] === true;
 }
 
+/** The names of the labels of an e-mail, by their keywords; no property when it has none. */
+export function labelsOf(keywords: Record<string, boolean> | undefined, labels: ReadonlyMap<string, string>): { labels?: string[] } {
+  const names = Object.keys(keywords ?? {}).flatMap((keyword) => labels.get(keyword) ?? []);
+  return names.length ? { labels: names } : {};
+}
+
 /**
  * Transform JMAP email addresses to EmailAddress DTOs.
  * @param addresses JMAP email addresses
@@ -116,9 +122,10 @@ function transformAttachments(
  * - $forwarded -> isForwarded
  *
  * @param jmapEmail JMAP Email object
+ * @param labels The name of each label, by keyword
  * @returns SimplifiedEmail DTO
  */
-export function transformEmail(jmapEmail: JMAPEmail): SimplifiedEmail {
+export function transformEmail(jmapEmail: JMAPEmail, labels: ReadonlyMap<string, string> = new Map()): SimplifiedEmail {
   const keywords = jmapEmail.keywords;
 
   const result: SimplifiedEmail = {
@@ -136,6 +143,7 @@ export function transformEmail(jmapEmail: JMAPEmail): SimplifiedEmail {
     isDraft: hasKeyword(keywords, '$draft'),
     isAnswered: hasKeyword(keywords, '$answered'),
     isForwarded: hasKeyword(keywords, '$forwarded'),
+    ...labelsOf(keywords, labels),
 
     // Timestamp
     receivedAt: jmapEmail.receivedAt,
@@ -198,7 +206,7 @@ export function transformEmail(jmapEmail: JMAPEmail): SimplifiedEmail {
 }
 
 /** The JMAP Email properties a list of results is made from (search_emails) */
-type JMAPEmailSummary = Pick<
+export type JMAPEmailSummary = Pick<
   JMAPEmail,
   'id' | 'threadId' | 'receivedAt' | 'subject' | 'mailboxIds' | 'keywords' | 'from' | 'preview' | 'hasAttachment'
 >;
@@ -252,9 +260,14 @@ function shortenPreview(preview: string | undefined): string | undefined {
  * Transform a JMAP Email to the summary a list of results sends.
  * @param jmapEmail JMAP Email object, with the properties of a summary
  * @param names The name of each mailbox, by id: a mailbox without one keeps its id
+ * @param labels The name of each label, by keyword
  * @returns The e-mail's summary
  */
-export function transformEmailSummary(jmapEmail: JMAPEmailSummary, names: ReadonlyMap<string, string>): EmailSummary {
+export function transformEmailSummary(
+  jmapEmail: JMAPEmailSummary,
+  names: ReadonlyMap<string, string>,
+  labels: ReadonlyMap<string, string> = new Map()
+): EmailSummary {
   return {
     id: jmapEmail.id,
     threadId: jmapEmail.threadId,
@@ -266,5 +279,6 @@ export function transformEmailSummary(jmapEmail: JMAPEmailSummary, names: Readon
     isFlagged: hasKeyword(jmapEmail.keywords, '$flagged'),
     hasAttachment: jmapEmail.hasAttachment,
     mailboxNames: convertMailboxIds(jmapEmail.mailboxIds).map((mailboxId) => names.get(mailboxId) ?? mailboxId),
+    ...labelsOf(jmapEmail.keywords, labels),
   };
 }

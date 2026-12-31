@@ -7,10 +7,10 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
-import { transformEmail, transformEmailSummary } from '../../transformers/email.js';
+import { labelsOf, transformEmail, transformEmailSummary, type JMAPEmailSummary } from '../../transformers/email.js';
 import { bodyRequest } from './email-body.js';
+import { labelNames } from './labels.js';
 import { buildSearchFilter, subjectMatches } from './search-filter.js';
-import type { EmailSummary } from '../../types/dto.js';
 import type { RequestBuilder } from '@linagora/jmap-client-ts';
 
 /**
@@ -146,7 +146,7 @@ export function registerEmailTools(
         }
 
         // Transform JMAP email to SimplifiedEmail
-        const email = transformEmail(emails[0]);
+        const email = transformEmail(emails[0], await labelNames(jmapClient, logger, emails));
 
         logger.debug({ emailId, subject: email.subject }, 'get_email success');
 
@@ -257,7 +257,7 @@ export function registerEmailTools(
         const total = firstQuery.ok && !subject ? firstQuery.value.total : undefined;
 
         // each kept e-mail with the server position after it
-        const kept: Array<{ email: EmailSummary; nextPosition: number }> = [];
+        const kept: Array<{ email: JMAPEmailSummary; nextPosition: number }> = [];
         // where the next read starts: an e-mail deleted since the query takes no place in the next one
         let next = position;
         let read = 0;
@@ -300,7 +300,7 @@ export function registerEmailTools(
           for (const email of found.flatMap((id) => byId.get(id) ?? [])) {
             next += 1;
             if (!subject || subjectMatches(email.subject, subject)) {
-              kept.push({ email: transformEmailSummary(email, names), nextPosition: next });
+              kept.push({ email, nextPosition: next });
             }
           }
           read += found.length;
@@ -311,6 +311,7 @@ export function registerEmailTools(
         }
 
         const page = kept.slice(0, limit);
+        const labels = await labelNames(jmapClient, logger, page.map(({ email }) => email));
         // a kept e-mail remains, or the reads stopped before the server had no more
         const hasMore = kept.length > limit || !exhausted;
         // an empty page says why when the server matched e-mails the subject then dropped
@@ -330,7 +331,7 @@ export function registerEmailTools(
                 // after the last e-mail returned when a kept one remains, else after the last one read
                 nextPosition: kept.length > limit ? page[page.length - 1].nextPosition : next,
                 ...(note ? { note } : {}),
-                emails: page.map(({ email }) => email),
+                emails: page.map(({ email }) => transformEmailSummary(email, names, labels)),
               }),
             },
           ],
@@ -369,7 +370,7 @@ export function registerEmailTools(
           b.call('Email/get', {
             accountId: jmapClient.getPrimaryAccountId(),
             ids: [emailId],
-            properties: ['id', 'mailboxIds'],
+            properties: ['id', 'mailboxIds', 'keywords'],
           }),
         ]);
         if (!result.ok) {
@@ -402,6 +403,7 @@ export function registerEmailTools(
         const mailboxIds = Object.entries(emails[0].mailboxIds)
           .filter(([, isInMailbox]) => isInMailbox)
           .map(([mailboxId]) => mailboxId);
+        const labels = labelsOf(emails[0].keywords, await labelNames(jmapClient, logger, emails));
 
         logger.debug({ emailId, mailboxCount: mailboxIds.length }, 'get_email_labels success');
 
@@ -409,7 +411,7 @@ export function registerEmailTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify({ emailId, mailboxIds }),
+              text: JSON.stringify({ emailId, ...labels, mailboxIds }),
             },
           ],
         };
