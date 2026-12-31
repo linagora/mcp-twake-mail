@@ -4,6 +4,8 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-31
+
 ### Added
 - E-mails leave formatted: `body` is read as Markdown for their HTML version (bold, italics, lists, tables, links, quotes, code), with the styles in the tags, where mail apps keep them. This goes for `send_email`, `reply_email`, `create_draft`, `reply_draft`, `update_draft` and the note of `forward_email`. The text version stays `body` as written. A text that is not Markdown loses nothing: line breaks, `5*3*2`, `\\server\share`, a line of dashes and HTML tags show as typed, an image becomes a link, and only `http`, `https`, `mailto` and `tel` links can be clicked.
 
