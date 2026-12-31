@@ -12,6 +12,7 @@ import {
   type JmapClient,
   type Session,
 } from '@linagora/jmap-client-ts';
+import { LINAGORA_METHOD_CAPABILITIES } from '@linagora/jmap-client-ts/linagora';
 import type { Config } from '../config/schema.js';
 import type { Logger } from '../config/logger.js';
 import { JMAPError } from '../errors.js';
@@ -136,6 +137,7 @@ export function createJmapClient(config: Config, logger: Logger, options: { fetc
     sessionUrl: config.JMAP_SESSION_URL,
     auth: makeAuth(config, logger),
     fetch: timedFetch(config, options.fetch),
+    methodCapabilities: LINAGORA_METHOD_CAPABILITIES,
   });
 }
 

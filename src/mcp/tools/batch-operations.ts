@@ -10,6 +10,7 @@ import type { Email, PatchObject, SetError } from '@linagora/jmap-client-ts';
 import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import { approverFor } from '../approval.js';
+import { labelChange, labelInputs } from './labels.js';
 
 /**
  * Result format for batch operations with per-email success/failure reporting.
@@ -560,29 +561,31 @@ export function registerBatchOperationTools(
     }
   );
 
-  // batch_add_label - add a mailbox to multiple emails without removing existing ones
+  // batch_add_label - add a label, or a mailbox, to multiple emails without removing existing ones
   server.registerTool(
     'batch_add_label',
     {
       title: 'Batch Add Label to Emails',
       description:
-        'Add a label (mailbox) to multiple emails without removing existing labels.',
+        'Add a label to multiple emails, by its name: they stay in their folders, with their other labels.',
       inputSchema: {
         emailIds: z
           .array(z.string())
           .min(1, 'At least one email ID required')
           .max(50, 'Maximum 50 emails per batch operation')
           .describe('Array of email IDs to add the label to (max 50)'),
-        mailboxId: z.string().describe('The ID of the mailbox (label) to add'),
+        ...labelInputs('the ID of a folder to add the emails to'),
       },
       annotations: BATCH_WRITE_ANNOTATIONS,
     },
-    async ({ emailIds, mailboxId }) => {
+    async ({ emailIds, label, mailboxId }) => {
       logger.debug(
-        { emailIds, count: emailIds.length, mailboxId },
+        { emailIds, count: emailIds.length, label, mailboxId },
         'batch_add_label called'
       );
-      const refused = await approverFor(server).gate('batch_add_label', async () => ({ action: 'batch_add_label', details: [['emails', await approverFor(server).emails(jmapClient, emailIds)], ['label', await approverFor(server).mailbox(jmapClient, mailboxId)]] }));
+      const change = await labelChange(server, jmapClient, { label, mailboxId }, true);
+      if ('isError' in change) return change;
+      const refused = await approverFor(server).gate('batch_add_label', async () => ({ action: 'batch_add_label', details: [['emails', await approverFor(server).emails(jmapClient, emailIds)], ['label', await change.shown()]] }));
       if (refused) return refused;
 
       try {
@@ -591,7 +594,7 @@ export function registerBatchOperationTools(
         // Build update map using path syntax to add label without removing others
         const updateMap: Record<string, PatchObject<Email>> = {};
         for (const emailId of emailIds) {
-          updateMap[emailId] = { [`mailboxIds/${mailboxId}`]: true };
+          updateMap[emailId] = change.patch;
         }
 
         const [result] = await jmapClient.requestSettled((b) => [
@@ -617,7 +620,7 @@ export function registerBatchOperationTools(
         const batchResult = buildBatchResult(emailIds, setResponse.updated, setResponse.notUpdated);
 
         logger.debug(
-          { succeeded: batchResult.succeeded, failed: batchResult.failed, mailboxId },
+          { succeeded: batchResult.succeeded, failed: batchResult.failed, label, mailboxId },
           'batch_add_label complete'
         );
 
@@ -625,7 +628,7 @@ export function registerBatchOperationTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify({ ...batchResult, mailboxId }),
+              text: JSON.stringify({ ...batchResult, label: change.label, mailboxId }),
             },
           ],
         };
@@ -644,29 +647,31 @@ export function registerBatchOperationTools(
     }
   );
 
-  // batch_remove_label - remove a mailbox from multiple emails
+  // batch_remove_label - remove a label, or a mailbox, from multiple emails
   server.registerTool(
     'batch_remove_label',
     {
       title: 'Batch Remove Label from Emails',
       description:
-        'Remove a label (mailbox) from multiple emails. Emails must belong to at least one mailbox.',
+        'Remove a label from multiple emails, by its name: they stay in their folders, with their other labels.',
       inputSchema: {
         emailIds: z
           .array(z.string())
           .min(1, 'At least one email ID required')
           .max(50, 'Maximum 50 emails per batch operation')
           .describe('Array of email IDs to remove the label from (max 50)'),
-        mailboxId: z.string().describe('The ID of the mailbox (label) to remove'),
+        ...labelInputs('the ID of a folder to take the emails out of; each must stay in one at least'),
       },
       annotations: BATCH_WRITE_ANNOTATIONS,
     },
-    async ({ emailIds, mailboxId }) => {
+    async ({ emailIds, label, mailboxId }) => {
       logger.debug(
-        { emailIds, count: emailIds.length, mailboxId },
+        { emailIds, count: emailIds.length, label, mailboxId },
         'batch_remove_label called'
       );
-      const refused = await approverFor(server).gate('batch_remove_label', async () => ({ action: 'batch_remove_label', details: [['emails', await approverFor(server).emails(jmapClient, emailIds)], ['label', await approverFor(server).mailbox(jmapClient, mailboxId)]] }));
+      const change = await labelChange(server, jmapClient, { label, mailboxId }, false);
+      if ('isError' in change) return change;
+      const refused = await approverFor(server).gate('batch_remove_label', async () => ({ action: 'batch_remove_label', details: [['emails', await approverFor(server).emails(jmapClient, emailIds)], ['label', await change.shown()]] }));
       if (refused) return refused;
 
       try {
@@ -675,7 +680,7 @@ export function registerBatchOperationTools(
         // Build update map using path syntax to remove label
         const updateMap: Record<string, PatchObject<Email>> = {};
         for (const emailId of emailIds) {
-          updateMap[emailId] = { [`mailboxIds/${mailboxId}`]: null };
+          updateMap[emailId] = change.patch;
         }
 
         const [result] = await jmapClient.requestSettled((b) => [
@@ -701,7 +706,7 @@ export function registerBatchOperationTools(
         const batchResult = buildBatchResult(emailIds, setResponse.updated, setResponse.notUpdated);
 
         logger.debug(
-          { succeeded: batchResult.succeeded, failed: batchResult.failed, mailboxId },
+          { succeeded: batchResult.succeeded, failed: batchResult.failed, label, mailboxId },
           'batch_remove_label complete'
         );
 
@@ -709,7 +714,7 @@ export function registerBatchOperationTools(
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify({ ...batchResult, mailboxId }),
+              text: JSON.stringify({ ...batchResult, label: change.label, mailboxId }),
             },
           ],
         };

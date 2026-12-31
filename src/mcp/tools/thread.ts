@@ -9,6 +9,7 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import { transformEmail } from '../../transformers/email.js';
 import { bodyRequest } from './email-body.js';
+import { labelNames } from './labels.js';
 import { threadBody } from './thread-body.js';
 
 /**
@@ -268,6 +269,7 @@ export function registerThreadTools(
         }
 
         const emails = emailResult.value.list || [];
+        const labels = await labelNames(jmapClient, logger, emails);
 
         // Transform emails and maintain order (emailIds from Thread/get is oldest-first per RFC 8621)
         // Create a map for quick lookup by ID
@@ -278,7 +280,7 @@ export function registerThreadTools(
           .map((id) => emailMap.get(id))
           .filter((email): email is NonNullable<typeof email> => email !== undefined)
           .map((email) => {
-            const simplified = transformEmail(email);
+            const simplified = transformEmail(email, labels);
             // a mail without a text part has its HTML in textBody (RFC 8621)
             const textBodyIsHtml = email.textBody?.[0]?.type?.toLowerCase() === 'text/html';
             if (simplified.textBody !== undefined) {

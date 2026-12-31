@@ -79,6 +79,9 @@ export interface SimplifiedEmail {
   isAnswered: boolean;
   isForwarded: boolean;
 
+  // Labels of Twake Mail, by name, when it has some
+  labels?: string[];
+
   // Timestamps
   receivedAt: string;
 
@@ -109,12 +112,12 @@ export interface SimplifiedEmail {
 }
 
 /**
- * An e-mail in a list of results (search_emails): its mailboxes by name and a preview of at most
- * 100 characters. get_email gives its recipients, the other flags and the body.
+ * An e-mail in a list of results (search_emails): its mailboxes and labels by name and a preview of
+ * at most 100 characters. get_email gives its recipients, the other flags and the body.
  */
 export type EmailSummary = Pick<
   SimplifiedEmail,
-  'id' | 'threadId' | 'from' | 'subject' | 'receivedAt' | 'preview' | 'isRead' | 'isFlagged' | 'hasAttachment'
+  'id' | 'threadId' | 'from' | 'subject' | 'receivedAt' | 'preview' | 'isRead' | 'isFlagged' | 'hasAttachment' | 'labels'
 > & {
   mailboxNames: string[];
 };
