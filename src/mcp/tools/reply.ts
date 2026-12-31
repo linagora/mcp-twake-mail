@@ -35,9 +35,12 @@ export function replySubject(subject: string | null | undefined): string {
 
 export const formatAddress = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
 
-/** "Bob DURAND <bob@example.com> · Budget": the e-mail being answered, for the approval prompt. */
+/** An address for the approval prompt: a name that could pass for another address, or for several, is between quotes. */
+export const promptAddress = ({ name, email }: Address) => formatAddress({ name: name && /[<>@,;:"]/.test(name) ? JSON.stringify(name) : name, email });
+
+/** "Bob DURAND <bob@example.com> · Budget": the e-mail being answered or forwarded, for the approval prompt. */
 export function describeOriginal(o: Original): string {
-  return [o.from?.[0] ? formatAddress(o.from[0]) : undefined, o.subject || undefined].filter(Boolean).join(' · ');
+  return [o.from?.[0] ? promptAddress(o.from[0]) : undefined, o.subject || undefined].filter(Boolean).join(' · ');
 }
 
 /**

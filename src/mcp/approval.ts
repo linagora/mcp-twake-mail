@@ -14,6 +14,7 @@ import { readHtml, saysTheSame } from './html-text.js';
 import { htmlPage, inPlainFont, signedHtml } from './tools/draft-body.js';
 import { humanSize } from './tools/files.js';
 import { quoteAgain } from './tools/quote.js';
+import { promptAddress, type Address } from './tools/reply.js';
 import { BATCH_REF, batchHook, batchMode } from '../batch/index.js';
 
 export type ApprovalMode = 'elicit' | 'client';
@@ -101,8 +102,8 @@ export type Label = keyof (typeof LABELS)['en'];
 
 export interface ApprovalRequest {
   action: Action;
-  /** [label key, value]; undefined or empty values are left out. */
-  details: [Label, string | undefined][];
+  /** [label key, value], or several things to name, one a line; undefined or empty values are left out. */
+  details: [Label, string | string[] | undefined][];
 }
 
 export interface ApprovalOptions {
@@ -139,8 +140,11 @@ export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions
   const sep = opts.language === 'fr' ? ' : ' : ': ';
   const lines = [`Twake Mail${sep}${ACTIONS[req.action][opts.language]}`];
   if (opts.as) lines.push(`${L.as}${sep}${opts.as} (${L.account})`);
-  for (const [label, raw] of req.details) {
-    if (raw === undefined || raw === '') continue;
+  for (const [label, given] of req.details) {
+    // Only the text of an e-mail has lines: a name or a subject, which may come from anyone, would add its own to the prompt
+    const items = [given ?? []].flat().map((item) => (label === 'text' || label === 'html' ? item : item.replace(/\s+/g, ' ').trim()));
+    const raw = items.length > 1 ? items.map((item) => `• ${item}`).join('\n') : items[0];
+    if (!raw) continue;
     const value = raw.length > MAX_TEXT ? `${raw.slice(0, MAX_TEXT)}… (+${raw.length - MAX_TEXT})` : raw;
     lines.push(value.includes('\n') ? `${L[label]}${sep}\n${value}` : `${L[label]}${sep}${value}`);
   }
@@ -148,9 +152,7 @@ export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions
   return lines.join('\n');
 }
 
-type Address = { name?: string | null; email: string };
-const addr = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
-const addrs = (list: unknown) => (Array.isArray(list) && list.length ? (list as Address[]).map(addr).join(', ') : undefined);
+const addrs = (list: unknown) => (Array.isArray(list) && list.length ? (list as Address[]).map(promptAddress).join(', ') : undefined);
 
 const unix = (text: string) => text.replace(/\r\n/g, '\n').trim();
 
@@ -253,8 +255,8 @@ export class Approver {
     return this.message(e, { signature: signature(e.from?.[0]?.email), quoted: await quoteAgain(jmap, e, this.opts), quotedInText: true });
   }
 
-  /** "Bob DURAND <bob@…> · 2026-10-30 14:02 · Subject", one line per e-mail (at most 10). */
-  async emails(jmap: JmapClient, ids: string[]): Promise<string> {
+  /** "Bob DURAND <bob@…> · 2026-10-30 14:02 · Subject" for each e-mail (at most 10). */
+  async emails(jmap: JmapClient, ids: string[]): Promise<string[]> {
     const shown = ids.slice(0, 10);
     let lines = shown;
     try {
@@ -262,13 +264,13 @@ export class Approver {
       const byId = new Map(list.map((m) => [m.id, m]));
       lines = shown.map((id) => {
         const m = byId.get(id);
-        return m ? [m.from?.length ? addr(m.from[0]) : '?', this.date(m.receivedAt), m.subject || '(no subject)'].filter(Boolean).join(' · ') : id;
+        return m ? [m.from?.length ? promptAddress(m.from[0]) : '?', this.date(m.receivedAt), m.subject || '(no subject)'].filter(Boolean).join(' · ') : id;
       });
     } catch {
       // the ids are shown instead
     }
     if (ids.length > shown.length) lines.push(`… ${ids.length - shown.length} ${this.label('more')}`);
-    return lines.length === 1 ? lines[0] : lines.map((l) => `• ${l}`).join('\n');
+    return lines;
   }
 
   /** Folder name (full path when it has parents), else its id. */

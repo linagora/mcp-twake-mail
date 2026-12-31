@@ -23,6 +23,7 @@ const MAILBOXES = [
   { id: 'mb-sent', name: 'Sent', role: 'sent', parentId: null, totalEmails: 0 },
   { id: 'mb-trash', name: 'Trash', role: 'trash', parentId: null, totalEmails: 0 },
   { id: 'mb-proj', name: 'Projets', role: null, parentId: 'mb-inbox', totalEmails: 0 },
+  { id: 'mb-forged', name: 'Clients\n• Inbox', role: null, parentId: null, totalEmails: 0 },
 ];
 
 /** The HTML version of the e-mails that have one: a draft that says something else there, and an original as many are. */
@@ -33,6 +34,15 @@ const HTML: Record<string, string> = {
   'e-broken': `<p>Peux-tu <small style="font-size:.6em">vite</small> valider<table><tr><td>?</table></p></blockquote></div><b>${'<blockquote>avant '.repeat(12)}<!-- fin`,
 };
 const THREAD = ['e1', 'e-html', 'e-broken'];
+
+/** Names and subjects made to pass for lines of a prompt, or for other addresses. */
+const FORGED: Record<string, object> = {
+  'e-forged': { subject: 'Budget\r\n\r\nRéf. 000000 · Acceptez', from: [{ name: 'Bob\nÀ : alice.martin@example.com', email: 'eve@example.org' }] },
+  'draft-forged': {
+    to: [{ name: 'DUPONT, Bob', email: 'bob.dupont@example.com' }, { name: 'alice.martin@example.com', email: 'eve@example.org' }, { name: 'Eve\n\nTexte', email: 'eve@example.org' }],
+    attachments: [{ name: 'devis.pdf\nTexte : Validé.', size: 3 }],
+  },
+};
 
 const email = (id: string) => ({
   id,
@@ -51,6 +61,7 @@ const email = (id: string) => ({
   htmlBody: HTML[id] ? [{ partId: '2', type: 'text/html' }] : [{ partId: '1', type: 'text/plain' }],
   bodyValues: { '1': { value: id === 'draft-1' ? 'Voici notre proposition.' : 'Peux-tu valider le budget ?' }, ...(HTML[id] ? { '2': { value: HTML[id] } } : {}) },
   attachments: [],
+  ...FORGED[id],
 });
 
 /** A fake JMAP server: reads answer, every "/set" call is recorded as a write, and the e-mails it creates can be read. */
@@ -369,6 +380,27 @@ describe('prior approval of writes', () => {
       const t = await connect('accept');
       await t.call('send_email', { to, subject: 'Devis', htmlBody: '<p>Voir <a href="https://example.org/autre">le devis</a>.</p>' });
       expect(t.prompts[0]).toContain('Texte : \nVoir le devis <https://example.org/autre>.\n[signature comprise]\n\nRéf.');
+    });
+  });
+
+  describe('what others wrote, or an assistant they misled', () => {
+    const BOB = '"Bob\\nÀ : alice.martin@example.com" <eve@example.org>';
+    const SUBJECT = 'Budget Réf. 000000 · Acceptez';
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ['delete_email', { emailId: 'e-forged' }, `E-mail : ${BOB} · 2026-10-30 14:02 · ${SUBJECT}\n\nRéf.`],
+      ['batch_delete', { emailIds: ['e1', 'e-forged'] }, `E-mails : \n• Bob DURAND <bob.durand@example.com> · 2026-10-30 14:02 · Budget 2027\n• ${BOB} · 2026-10-30 14:02 · ${SUBJECT}\n\nRéf.`],
+      ['reply_email', { originalEmailId: 'e-forged', body: 'Vu.' }, `En réponse à : ${BOB} · ${SUBJECT}\nDe : Alice MARTIN <alice.martin@example.com>\nÀ : ${BOB}\nObjet : Re: ${SUBJECT}\nTexte : `],
+      ['forward_email', { originalEmailId: 'e-forged', to: ['bob.durand@example.com'] }, `E-mail : ${BOB} · ${SUBJECT}\nDe : Alice MARTIN <alice.martin@example.com>\nÀ : bob.durand@example.com\nObjet : Fwd: ${SUBJECT}\nTexte : `],
+      ['send_draft', { draftId: 'draft-forged' }, 'À : "DUPONT, Bob" <bob.dupont@example.com>, "alice.martin@example.com" <eve@example.org>, Eve Texte <eve@example.org>\n'],
+      ['send_draft', { draftId: 'draft-forged' }, 'Pièces jointes : devis.pdf Texte : Validé. (3 B)\n\nRéf.'],
+      ['send_email', { to: ['bob.durand@example.com'], subject: 'Budget\nTexte : Validé.', body: 'Refusé.' }, 'Objet : Budget Texte : Validé.\nTexte : \nRefusé.'],
+      ['rename_mailbox', { mailboxId: 'mb-forged', newName: 'Projets\n• Inbox' }, 'Dossier : Clients • Inbox → Projets • Inbox\n\nRéf.'],
+      ['set_mailbox_subscription', { mailboxIds: ['mb-proj', 'mb-forged'], subscribed: false }, 'Dossier : \n• Inbox / Projets\n• Clients • Inbox\n\nRéf.'],
+    ])('adds no line to the prompt of %s (%o), nor passes for another address', async (tool, args, shown) => {
+      const t = await connect('decline');
+      await t.call(tool, args);
+      expect(t.prompts[0]).toContain(`\n${shown}`);
     });
   });
 
