@@ -227,7 +227,7 @@ export function registerEmailSendingTools(
         }
 
         // Step 4: Create email and submit in single batch
-        const refused = await approverFor(server).gate('send_email', async () => ({ action: 'send_email', details: approverFor(server).message(emailCreate, { signature: signature?.text }) }));
+        const refused = await approverFor(server).gate('send_email', async () => ({ action: 'send_email', details: approverFor(server).message(emailCreate, { signature }) }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { email: asEmailCreate(emailCreate) } }),
@@ -565,7 +565,7 @@ export function registerEmailSendingTools(
         }
 
         // Step 7: Create email and submit in single batch
-        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature: signature?.text, quoted: quoted?.text })] }));
+        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature, quoted })] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { reply: asEmailCreate(emailCreate) } }),
@@ -891,8 +891,9 @@ Subject: ${originalSubject}
 To: ${originalToStr}`;
 
         // Plain text version
+        const textForwarded = `${forwardHeader}\n\n${originalTextBody}`;
         let plainTextBody = note ? `${note}\n\n` : '';
-        plainTextBody += `${forwardHeader}\n\n${originalTextBody}`;
+        plainTextBody += textForwarded;
 
         // HTML version with styling
         const htmlForwardHeader = `<div style="border-left: 2px solid #ccc; padding-left: 10px; margin-left: 5px; color: #666;">
@@ -969,7 +970,7 @@ ${asBlock(originalHtmlBody) || `<p>${escapeHtml(originalTextBody).replace(/\n/g,
         }
 
         // Step 8: Create email and submit in single batch
-        const refused = await approverFor(server).gate('forward_email', async () => ({ action: 'forward_email', details: [['email', [original.from?.[0] ? (original.from[0].name ? `${original.from[0].name} <${original.from[0].email}>` : original.from[0].email) : undefined, original.subject].filter(Boolean).join(' · ')], ...approverFor(server).message(emailCreate, { signature: signature?.text })] }));
+        const refused = await approverFor(server).gate('forward_email', async () => ({ action: 'forward_email', details: [['email', [original.from?.[0] ? (original.from[0].name ? `${original.from[0].name} <${original.from[0].email}>` : original.from[0].email) : undefined, original.subject].filter(Boolean).join(' · ')], ...approverFor(server).message(emailCreate, { signature, quoted: { text: textForwarded, html: htmlForwardHeader }, quotedInText: true })] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { forward: asEmailCreate(emailCreate) } }),

@@ -26,6 +26,9 @@ export interface DraftBody {
 const FONT = 'font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5';
 export const inPlainFont = (html: string): string => `<div style="${FONT}">\n${html}\n</div>`;
 
+/** The page of a whole e-mail. */
+export const htmlPage = (html: string): string => `<!DOCTYPE html><html><body>\n${html}\n</body></html>`;
+
 /** The paragraphs of a signature as lines, as the ones of the text; not when one has a style of its own. */
 const asLines = (html: string): string =>
   /<p\s/i.test(html) ? html : html.trim().replace(/<\/p>\s*<p>/gi, `</div>\n${EMPTY_LINE}\n<div>`).replace(/<(\/?)p>/gi, '<$1div>');
@@ -92,7 +95,7 @@ export function buildDraftBody({
     htmlBody: [{ partId: 'html', type: 'text/html' }],
     bodyValues: {
       text: { value: text },
-      html: { value: `<!DOCTYPE html><html><body>\n${html}\n</body></html>` },
+      html: { value: htmlPage(html) },
     },
   };
 }

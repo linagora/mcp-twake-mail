@@ -13,7 +13,7 @@ import type { SignatureContent } from '../../signature/index.js';
 import { buildDraftBody } from './draft-body.js';
 import { defaultFirst, identitiesOrNone, inOrder, signatureOf } from './identities.js';
 import { labelChange, labelInputs } from './labels.js';
-import { findQuote } from './quote.js';
+import { findQuote, quoteAgain } from './quote.js';
 import { approverFor } from '../approval.js';
 import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, threadingHeaders, type Original } from './reply.js';
 import { draftFiles, promptFiles, uploadFiles, type DraftFileOptions, type LocalFile } from './files.js';
@@ -838,7 +838,7 @@ export function registerEmailOperationTools(
         const refused = await approverFor(server).gate('create_draft', async () => ({
           action: 'create_draft',
           details: [
-            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed?.text }),
+            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed }),
             ['in_reply_to', original ? describeOriginal(original) : inReplyTo],
           ],
         }));
@@ -977,7 +977,7 @@ export function registerEmailOperationTools(
         const [got] = await jmapClient.requestSettled((b) => [b.call('Email/get', {
               accountId,
               ids: [draftId],
-              properties: ['from', 'to', 'cc', 'bcc', 'replyTo', 'subject', 'inReplyTo', 'references', 'mailboxIds', 'keywords', 'textBody', 'htmlBody', 'bodyValues', 'attachments'],
+              properties: ['from', 'to', 'cc', 'bcc', 'replyTo', 'subject', 'threadId', 'inReplyTo', 'references', 'mailboxIds', 'keywords', 'textBody', 'htmlBody', 'bodyValues', 'attachments'],
               fetchAllBodyValues: true,
             })]);
         const draft = got.ok ? got.value.list[0] : undefined;
@@ -1039,7 +1039,10 @@ export function registerEmailOperationTools(
           details: [
             ['draft', await approverFor(server).emails(jmapClient, [draftId])],
             ['changes', changed.join(', ')],
-            ...approverFor(server).message({ ...replacement, attachments: [...remaining.map((a) => ({ name: a.name, size: a.size })), ...promptFiles(files)] }, { signature: signature?.text }),
+            ...approverFor(server).message(
+              { ...replacement, attachments: [...remaining.map((a) => ({ name: a.name, size: a.size })), ...promptFiles(files)] },
+              { signature, quoted: await quoteAgain(jmapClient, draft, approverFor(server).opts), quotedInText: true }
+            ),
           ],
         }));
         if (refused) return refused;
@@ -1132,7 +1135,7 @@ export function registerEmailOperationTools(
       logger.debug({ draftId }, 'send_draft called');
       const refused = await approverFor(server).gate('send_draft', async () => {
         const identities = signatureContent ? [] : await identitiesOrNone(jmapClient, logger);
-        const signature = (sender?: string) => (signatureContent ?? signatureOf(identities, sender))?.text;
+        const signature = (sender?: string) => signatureContent ?? signatureOf(identities, sender);
         return { action: 'send_draft', details: await approverFor(server).stored(jmapClient, draftId, signature) };
       });
       if (refused) return refused;

@@ -2,9 +2,10 @@
  * The quoted original below a reply: the attribution line ("On …, X wrote:"), then the original
  * text with "> " lines (RFC 3676) and its HTML in a blockquote.
  */
+import type { JmapClient } from '../../jmap/client.js';
 import { escapeHtml, htmlToText, textToHtml } from './draft-body.js';
 import { bodyInner, held } from './html-page.js';
-import { formatAddress, type Original } from './reply.js';
+import { formatAddress, ORIGINAL_PROPERTIES, type Original } from './reply.js';
 
 export interface QuoteSource extends Original {
   text?: string;
@@ -65,6 +66,37 @@ export function quoteOriginal(o: OriginalWithBody, opts: { language: 'en' | 'fr'
     return part ? o.bodyValues?.[part.partId ?? '']?.value : undefined;
   };
   return buildQuote({ ...o, text: value(o.textBody, 'text/plain'), html: value(o.htmlBody, 'text/html') }, opts);
+}
+
+/**
+ * The quote of a stored reply draft, made from its original again: one that was changed since, or made up, is not the same.
+ * None when the original cannot be read.
+ */
+export async function quoteAgain(
+  jmap: JmapClient,
+  { threadId, inReplyTo }: { threadId?: string; inReplyTo?: string[] | null },
+  opts: { language: 'en' | 'fr'; timeZone?: string }
+): Promise<{ text: string; html: string } | undefined> {
+  if (!threadId || !inReplyTo?.length) return undefined;
+  try {
+    const accountId = jmap.getPrimaryAccountId();
+    const [, thread] = await jmap.requestSettled((b) => {
+      const get = b.call('Thread/get', { accountId, ids: [threadId] });
+      return [get, b.call('Email/get', { accountId, '#ids': get.ref('/list/*/emailIds'), properties: ['id', 'messageId'] })] as const;
+    });
+    const original = thread.ok ? thread.value.list.find(({ messageId }) => messageId?.includes(inReplyTo[0])) : undefined;
+    if (!original) return undefined;
+    const { list } = await jmap.call('Email/get', {
+      accountId,
+      ids: [original.id],
+      properties: [...ORIGINAL_PROPERTIES, 'textBody', 'htmlBody', 'bodyValues'],
+      fetchTextBodyValues: true,
+      fetchHTMLBodyValues: true,
+    });
+    return list[0] && quoteOriginal(list[0], opts);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

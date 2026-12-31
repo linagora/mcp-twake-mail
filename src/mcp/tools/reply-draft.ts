@@ -85,6 +85,7 @@ export function registerReplyDraftTool(
         if (!recipients) return fail('Original email has no sender address to reply to.');
 
         const { language, timeZone } = approverFor(server).opts;
+        const quoted = quote === false ? undefined : quoteOriginal(original, { language, timeZone });
         const emailCreate: Record<string, unknown> = {
           mailboxIds: { [drafts.id]: true },
           keywords: { $draft: true, $seen: true },
@@ -95,7 +96,7 @@ export function registerReplyDraftTool(
             htmlBody,
             signature: signed,
             includeSignature: signature !== false,
-            quote: quote === false ? undefined : quoteOriginal(original, { language, timeZone }),
+            quote: quoted,
           }),
         };
         if (identity) emailCreate.from = [{ email: identity.email, name: identity.name }];
@@ -108,7 +109,7 @@ export function registerReplyDraftTool(
           action: 'reply_draft',
           details: [
             ['in_reply_to', describeOriginal(original)],
-            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed?.text }),
+            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed, quoted, quotedInText: true }),
           ],
         }));
         if (refused) return refused;
