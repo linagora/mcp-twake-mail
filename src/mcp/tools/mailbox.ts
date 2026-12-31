@@ -640,7 +640,7 @@ export function registerMailboxTools(
       const action = subscribed ? 'subscribe_mailbox' : 'unsubscribe_mailbox';
       const refused = await approverFor(server).gate(action, async () => ({
         action,
-        details: [['mailbox', (await Promise.all(mailboxIds.map((id) => approverFor(server).mailbox(jmapClient, id)))).join('\n')]],
+        details: [['mailbox', await Promise.all(mailboxIds.map((id) => approverFor(server).mailbox(jmapClient, id)))]],
       }));
       if (refused) return refused;
 

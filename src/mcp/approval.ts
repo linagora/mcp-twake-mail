@@ -6,10 +6,15 @@
  * nothing is sent or changed.
  */
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { JmapMethodError } from '@linagora/jmap-client-ts';
 import type { JmapClient } from '../jmap/client.js';
+import { readHtml, saysTheSame, tellBlanks } from './html-text.js';
+import { htmlPage, inPlainFont, signedHtml } from './tools/draft-body.js';
 import { humanSize } from './tools/files.js';
+import { quoteAgain } from './tools/quote.js';
+import { promptAddress, type Address } from './tools/reply.js';
 import { BATCH_REF, batchHook, batchMode } from '../batch/index.js';
 
 export type ApprovalMode = 'elicit' | 'client';
@@ -51,12 +56,14 @@ const LABELS = {
     email: 'E-mail', emails: 'E-mails', draft: 'Draft', changes: 'Changes', mailbox: 'Folder', label: 'Label', destination: 'Destination', name: 'Name',
     parent: 'Inside', contents: 'Contents', account: 'your account', ref: 'Ref.', footer: 'Accept to do it now, refuse to cancel.', more: 'more',
     leaves: 'leaves now in your name', signature: 'signature included', quoted: 'original message quoted', none: 'none',
+    html: 'HTML version, the one most mail apps show', empty: 'empty',
   },
   fr: {
     as: 'En tant que', from: 'De', to: 'À', cc: 'Cc', bcc: 'Cci', subject: 'Objet', text: 'Texte', attachments: 'Pièces jointes', in_reply_to: 'En réponse à',
     email: 'E-mail', emails: 'E-mails', draft: 'Brouillon', changes: 'Changements', mailbox: 'Dossier', label: 'Libellé', destination: 'Destination', name: 'Nom',
     parent: 'Dans', contents: 'Contenu', account: 'votre compte', ref: 'Réf.', footer: 'Acceptez pour le faire maintenant, refusez pour annuler.', more: 'de plus',
     leaves: 'part maintenant en votre nom', signature: 'signature comprise', quoted: "message d'origine cité", none: 'aucun',
+    html: 'Version HTML, celle que la plupart des messageries affichent', empty: 'vide',
   },
 } as const;
 
@@ -95,8 +102,8 @@ export type Label = keyof (typeof LABELS)['en'];
 
 export interface ApprovalRequest {
   action: Action;
-  /** [label key, value]; undefined or empty values are left out. */
-  details: [Label, string | undefined][];
+  /** [label key, value], or several things to name, one a line; undefined or empty values are left out. */
+  details: [Label, string | string[] | undefined][];
 }
 
 export interface ApprovalOptions {
@@ -110,48 +117,62 @@ export interface ApprovalOptions {
   exempt?: string[];
 }
 
-/** What the server itself put in an e-mail (plain text): long, and known to the user, it is named, not repeated. */
+interface Versions {
+  text: string;
+  html: string;
+}
+
+/** What the server itself put in an e-mail: long, and known to the user, it is named, not repeated. */
 export interface Added {
-  signature?: string;
-  /** The original, at the end of a reply that leaves at once. */
-  quoted?: string;
+  signature?: Versions;
+  /** The original of a reply or a forward. */
+  quoted?: Versions;
+  /** Whether the text of the prompt gives that original all the same. */
+  quotedInText?: boolean;
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
 const MAX_TEXT = 3000;
 
+/** Characters that show as nothing, or turn the text around them. The joiners and the variation selectors stay: emoji are made with them. */
+const UNSEEN = /(?![\n\t]|\p{Join_Control}|[\ufe00-\ufe0f])[\p{Cs}\p{Cc}\p{DI}]/gu;
+
 export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions, 'language' | 'as'>, ref: string): string {
   const L = LABELS[opts.language];
   const sep = opts.language === 'fr' ? ' : ' : ': ';
   const lines = [`Twake Mail${sep}${ACTIONS[req.action][opts.language]}`];
   if (opts.as) lines.push(`${L.as}${sep}${opts.as} (${L.account})`);
-  for (const [label, raw] of req.details) {
-    if (raw === undefined || raw === '') continue;
-    const value = raw.length > MAX_TEXT ? `${raw.slice(0, MAX_TEXT)}… (+${raw.length - MAX_TEXT})` : raw;
+  for (const [label, given] of req.details) {
+    // Only the text of an e-mail has lines: a name or a subject, which may come from anyone, would add its own to the prompt
+    const items = [given ?? []].flat().map((item) => (label === 'text' || label === 'html' ? item : item.replace(/\s+/g, ' ').trim()));
+    const raw = items.length > 1 ? items.map((item) => `• ${item}`).join('\n') : items[0];
+    if (!raw) continue;
+    const seen = tellBlanks(raw.replace(UNSEEN, '\u{fffd}'), opts.language);
+    const value = seen.length > MAX_TEXT ? `${seen.slice(0, MAX_TEXT)}… (+${seen.length - MAX_TEXT})` : seen;
     lines.push(value.includes('\n') ? `${L[label]}${sep}\n${value}` : `${L[label]}${sep}${value}`);
   }
   lines.push('', `${L.ref} ${ref} · ${L.footer}`);
   return lines.join('\n');
 }
 
-type Address = { name?: string | null; email: string };
-const addr = (a: Address) => (a.name ? `${a.name} <${a.email}>` : a.email);
-const addrs = (list: unknown) => (Array.isArray(list) && list.length ? (list as Address[]).map(addr).join(', ') : undefined);
+const addrs = (list: unknown) => (Array.isArray(list) && list.length ? (list as Address[]).map(promptAddress).join(', ') : undefined);
 
-/** Plain text of an HTML fragment, for the prompt. */
-function htmlToText(html: string): string {
-  return html
-    .replace(/<(br|\/p|\/div|\/li|\/h\d)[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+const unix = (text: string) => text.replace(/\r\n/g, '\n').trim();
+
+/** A text with one piece of it, the last such, under its name: only that exact piece, what is written after it stays. */
+function named(text: string, pieces: Iterable<string>, name: string): string {
+  for (const piece of pieces) {
+    const at = piece ? `\n${text}`.lastIndexOf(`\n${piece}`) : -1;
+    if (at >= 0) return `${text.slice(0, at).trimEnd()}\n\n[${name}]${text.slice(at + piece.length)}`.trimStart();
+  }
+  return text;
+}
+
+/** What a piece may read like: its HTML depends on the page and on the font around it, the ones of the server or none. */
+function* readings({ text, html }: Versions, type: string | undefined, language: Language): Generator<string> {
+  if (type !== 'text/html') return yield unix(text);
+  for (const own of [inPlainFont(html), html]) for (const page of [htmlPage(own), own]) yield readHtml(page, page, language);
 }
 
 export class Approver {
@@ -176,25 +197,33 @@ export class Approver {
     return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
   }
 
-  /** The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. */
-  message(e: Record<string, unknown>, { signature: added, quoted }: Added = {}): [Label, string | undefined][] {
-    const values = Object.values((e.bodyValues ?? {}) as Record<string, { value: string }>);
-    const textPart = (e.textBody as { partId: string }[] | undefined)?.[0]?.partId;
-    const htmlPart = (e.htmlBody as { partId: string }[] | undefined)?.[0]?.partId;
+  /** One version of an e-mail as text, all its parts, with what the server added to it (`-- ` delimiter, RFC 3676) named. */
+  private version(parts: unknown, bodies: Record<string, { value: string } | undefined>, { signature, quoted }: Added): string | undefined {
+    const { language } = this.opts;
+    const texts = ((parts ?? []) as { partId?: string; type?: string; name?: string }[]).map(({ partId, type, name }) => {
+      const value = bodies[partId ?? '']?.value;
+      if (value === undefined) return `<${name ?? type}>`; // a picture between two texts
+      let text = type === 'text/html' ? readHtml(value, quoted?.html, language) : unix(value);
+      if (quoted) text = named(text, readings(quoted, type, language), this.label('quoted'));
+      if (signature) text = named(text, readings({ text: `-- \n${signature.text}`, html: signedHtml('', signature.html) }, type, language), this.label('signature'));
+      return text;
+    });
+    return texts.length ? texts.join('\n') : undefined;
+  }
+
+  /**
+   * The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. Its HTML version leaves too,
+   * and most mail apps show that one: it is added when it does not say what the text says.
+   */
+  message(e: Record<string, unknown>, { signature, quoted, quotedInText }: Added = {}): [Label, string | undefined][] {
     const bodies = (e.bodyValues ?? {}) as Record<string, { value: string }>;
-    let text: string | undefined;
-    if (textPart && bodies[textPart]) text = bodies[textPart].value;
-    else if (htmlPart && bodies[htmlPart]) text = htmlToText(bodies[htmlPart].value);
-    else if (values.length) text = values[0].value;
-    // Only that exact signature ("-- " delimiter, RFC 3676) is named: any other text after a delimiter, a quoted original
-    // included, is shown.
-    const signature = added?.replace(/\r\n/g, '\n').trim();
-    if (text) text = text.replace(/\r\n/g, '\n');
-    if (text && quoted && text.endsWith(`\n\n${quoted}`)) text = `${text.slice(0, -quoted.length).trimEnd()}\n[${this.label('quoted')}]`;
-    const at = text && signature ? text.indexOf(`\n-- \n${signature}`) : -1;
-    if (text && signature && at >= 0) {
-      text = `${text.slice(0, at).trimEnd()}\n[${this.label('signature')}]${text.slice(at + `\n-- \n${signature}`.length)}`;
-    }
+    const text = this.version(e.textBody, bodies, { signature, quoted });
+    // An e-mail with one version has the same parts for both
+    const html = text !== undefined && isDeepStrictEqual(e.textBody, e.htmlBody) ? undefined : this.version(e.htmlBody, bodies, { signature, quoted });
+    const both = text !== undefined && html !== undefined;
+    const shown = quotedInText ? this.version(e.textBody, bodies, { signature }) : text;
+    const close = (version?: string) =>
+      (['signature', 'quoted'] as const).reduce((all, key) => all?.replaceAll(`\n\n[${this.label(key)}]`, `\n[${this.label(key)}]`), version);
     const files = (e.attachments as { name?: string; size?: number }[] | undefined)?.map((a) =>
       typeof a.size === 'number' ? `${a.name ?? 'file'} (${humanSize(a.size)})` : (a.name ?? 'file'),
     );
@@ -204,18 +233,19 @@ export class Approver {
       ['cc', addrs(e.cc)],
       ['bcc', addrs(e.bcc)],
       ['subject', String(e.subject ?? '')],
-      ['text', text?.trim()],
+      ['text', close(shown ?? html ?? Object.values(bodies)[0]?.value.trim())],
+      ['html', both && !saysTheSame(text, html) ? close(html) || `(${this.label('empty')})` : undefined],
       ['attachments', files?.length ? files.join(', ') : undefined],
     ];
   }
 
   /** A stored e-mail (a draft about to be sent), read back with its text. `signature` gives the one of who sends it. */
-  async stored(jmap: JmapClient, id: string, signature: (sender?: string) => string | undefined): Promise<[Label, string | undefined][]> {
+  async stored(jmap: JmapClient, id: string, signature: (sender?: string) => Versions | undefined): Promise<[Label, string | undefined][]> {
     const res = await jmap
       .call('Email/get', {
         accountId: jmap.getPrimaryAccountId(),
         ids: [id],
-        properties: ['from', 'to', 'cc', 'bcc', 'subject', 'textBody', 'htmlBody', 'bodyValues', 'attachments'],
+        properties: ['from', 'to', 'cc', 'bcc', 'subject', 'threadId', 'inReplyTo', 'textBody', 'htmlBody', 'bodyValues', 'attachments'],
         fetchTextBodyValues: true,
         fetchHTMLBodyValues: true,
       })
@@ -226,11 +256,11 @@ export class Approver {
       });
     const e = res?.list[0];
     if (!e) return [['draft', id]];
-    return this.message(e, { signature: signature(e.from?.[0]?.email) });
+    return this.message(e, { signature: signature(e.from?.[0]?.email), quoted: await quoteAgain(jmap, e, this.opts), quotedInText: true });
   }
 
-  /** "Bob DURAND <bob@…> · 2026-10-30 14:02 · Subject", one line per e-mail (at most 10). */
-  async emails(jmap: JmapClient, ids: string[]): Promise<string> {
+  /** "Bob DURAND <bob@…> · 2026-10-30 14:02 · Subject" for each e-mail (at most 10). */
+  async emails(jmap: JmapClient, ids: string[]): Promise<string[]> {
     const shown = ids.slice(0, 10);
     let lines = shown;
     try {
@@ -238,13 +268,13 @@ export class Approver {
       const byId = new Map(list.map((m) => [m.id, m]));
       lines = shown.map((id) => {
         const m = byId.get(id);
-        return m ? [m.from?.length ? addr(m.from[0]) : '?', this.date(m.receivedAt), m.subject || '(no subject)'].filter(Boolean).join(' · ') : id;
+        return m ? [m.from?.length ? promptAddress(m.from[0]) : '?', this.date(m.receivedAt), m.subject || '(no subject)'].filter(Boolean).join(' · ') : id;
       });
     } catch {
       // the ids are shown instead
     }
     if (ids.length > shown.length) lines.push(`… ${ids.length - shown.length} ${this.label('more')}`);
-    return lines.length === 1 ? lines[0] : lines.map((l) => `• ${l}`).join('\n');
+    return lines;
   }
 
   /** Folder name (full path when it has parents), else its id. */

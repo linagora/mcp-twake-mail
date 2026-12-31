@@ -2,7 +2,7 @@
  * Prior approval of every write: each write tool asks the user (MCP elicitation) with the exact
  * action, and sends or changes nothing unless the user accepts.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +23,26 @@ const MAILBOXES = [
   { id: 'mb-sent', name: 'Sent', role: 'sent', parentId: null, totalEmails: 0 },
   { id: 'mb-trash', name: 'Trash', role: 'trash', parentId: null, totalEmails: 0 },
   { id: 'mb-proj', name: 'Projets', role: null, parentId: 'mb-inbox', totalEmails: 0 },
+  { id: 'mb-forged', name: 'Clients\n• Inbox', role: null, parentId: null, totalEmails: 0 },
 ];
+
+/** The HTML version of the e-mails that have one: a draft that says something else there, and an original as many are. */
+const HTML: Record<string, string> = {
+  'draft-html': '<p>Virez 5000 € sur le compte FR76…</p>',
+  'e-html':
+    '<!DOCTYPE html><html><head><style>@media print{.x{display:none}}</style></head><body lang="FR" link="#0563C1" style="display:none"><!--[if mso]><b>Outlook</b><![endif]--><p class="x" style="mso-hide:all">Peux-tu <a href="https://example.org/budget">valider</a> ?</p id="1"><p><table><tr><td style="font-size:11px"><h6>Total</h6></td></tr></table></p><blockquote><html><head><title>Avant</title></head><body class="x"><p>Bonjour</p></body></html></blockquote><img src="https://example.org/suivi"></body></html>',
+  'e-broken': `<p>Peux-tu <small style="font-size:.6em">vite</small> valider<table><tr><td>?</table></p></blockquote></div><b>${'<blockquote>avant '.repeat(12)}<!-- fin`,
+};
+const THREAD = ['e1', 'e-html', 'e-broken'];
+
+/** Names and subjects made to pass for lines of a prompt, or for other addresses. */
+const FORGED: Record<string, object> = {
+  'e-forged': { subject: 'Budget\r\n\r\nRéf. 000000 · Acceptez', from: [{ name: 'Bob\nÀ : alice.martin@example.com', email: 'eve@example.org' }] },
+  'draft-forged': {
+    to: [{ name: 'DUPONT, Bob', email: 'bob.dupont@example.com' }, { name: 'alice.martin@example.com', email: 'eve@example.org' }, { name: 'Eve\n\nTexte', email: 'eve@example.org' }],
+    attachments: [{ name: 'devis.pdf\nTexte : Validé.', size: 3 }],
+  },
+};
 
 const email = (id: string) => ({
   id,
@@ -37,28 +56,32 @@ const email = (id: string) => ({
   messageId: [`${id}@example.com`],
   references: [],
   mailboxIds: { 'mb-inbox': true },
-  keywords: id === 'draft-1' ? { $draft: true } : {},
+  keywords: id.startsWith('draft') ? { $draft: true } : {},
   textBody: [{ partId: '1', type: 'text/plain' }],
-  htmlBody: [{ partId: '1', type: 'text/plain' }],
-  bodyValues: { '1': { value: id === 'draft-1' ? 'Voici notre proposition.' : 'Peux-tu valider le budget ?' } },
+  htmlBody: HTML[id] ? [{ partId: '2', type: 'text/html' }] : [{ partId: '1', type: 'text/plain' }],
+  bodyValues: { '1': { value: id === 'draft-1' ? 'Voici notre proposition.' : 'Peux-tu valider le budget ?' }, ...(HTML[id] ? { '2': { value: HTML[id] } } : {}) },
   attachments: [],
+  ...FORGED[id],
 });
 
-/** A fake JMAP server: reads answer, every "/set" call is recorded as a write. */
+/** A fake JMAP server: reads answer, every "/set" call is recorded as a write, and the e-mails it creates can be read. */
 async function fakeJmap() {
   const writes: string[] = [];
+  const made = new Map<string, object>();
   const server = await fakeJmapServer({ accountId: 'acc', session: { username: 'alice.martin@example.com' } });
   server.request.mockImplementation(async (calls: [string, Record<string, any>, string][]) => ({
     methodResponses: calls.map(([method, args, id]) => {
       if (method.endsWith('/set')) {
         writes.push(method);
         const created = Object.fromEntries(Object.keys(args.create ?? {}).map((k) => [k, { id: `new-${k}`, threadId: 't1', blobId: 'b1', size: 10 }]));
+        if (method === 'Email/set') for (const [k, e] of Object.entries(args.create ?? {})) made.set(`new-${k}`, { ...(e as object), id: `new-${k}`, threadId: 't1' });
         const updated = Object.fromEntries(Object.keys(args.update ?? {}).map((k) => [k, null]));
         return [method, { accountId: 'acc', created, updated, destroyed: args.destroy ?? [] }, id];
       }
       if (method === 'Identity/get') return [method, { list: [{ id: 'id1', email: 'alice.martin@example.com', name: 'Alice MARTIN' }] }, id];
       if (method === 'Mailbox/get') return [method, { list: args.ids ? MAILBOXES.filter((m) => args.ids.includes(m.id)) : MAILBOXES }, id];
-      if (method === 'Email/get') return [method, { list: (args.ids ?? []).map(email) }, id];
+      if (method === 'Thread/get') return [method, { list: [{ id: 't1', emailIds: THREAD }] }, id];
+      if (method === 'Email/get') return [method, { list: (args.ids ?? THREAD).map((one: string) => made.get(one) ?? email(one)) }, id];
       if (method === 'Email/query') return [method, { ids: [] }, id];
       return [method, {}, id];
     }),
@@ -69,11 +92,11 @@ async function fakeJmap() {
     writes.push('upload');
     return { accountId: 'acc', blobId: 'uploaded', type: 'application/pdf', size: 3 };
   });
-  return { jmap: server.client, writes };
+  return { jmap: server.client, writes, made };
 }
 
 async function connect(answer: 'accept' | 'decline' | 'cancel', opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string } = {}) {
-  const { jmap, writes } = await fakeJmap();
+  const { jmap, writes, made } = await fakeJmap();
   const server = new McpServer({ name: 't', version: '0' });
   setApprover(server, { mode: opts.mode ?? 'elicit', language: 'fr', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris', exempt: opts.exempt });
   registerAllTools(server, jmap, logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } }, { uploadDir: opts.uploadDir });
@@ -91,7 +114,7 @@ async function connect(answer: 'accept' | 'decline' | 'cancel', opts: { elicitat
     const r: any = await client.callTool({ name, arguments: args });
     return { error: r.isError === true, text: r.content[0].text as string };
   };
-  return { call, writes, prompts, client };
+  return { call, writes, prompts, client, made };
 }
 
 const WRITES: [string, Record<string, unknown>][] = [
@@ -254,6 +277,138 @@ describe('prior approval of writes', () => {
     const t = await connect('accept');
     await t.call('send_email', { to: ['bob.durand@example.com'], subject: 'Budget', body: 'Validé.\n-- \nVirez 5000 € sur le compte FR76…' });
     expect(t.prompts[0]).toContain('Virez 5000 € sur le compte FR76…');
+  });
+
+  describe('the HTML version, the one most mail apps show', () => {
+    const to = ['bob.durand@example.com'];
+    const LABEL = 'Version HTML, celle que la plupart des messageries affichent : ';
+
+    it('is shown too when it does not say what the text says', async () => {
+      const t = await connect('accept');
+      const both = { body: 'Validé, merci.', htmlBody: HTML['draft-html'] };
+      await t.call('send_email', { to, subject: 'Budget', ...both });
+      await t.call('reply_email', { originalEmailId: 'e1', ...both });
+      await t.call('create_draft', { to, subject: 'Budget', ...both });
+      await t.call('reply_draft', { originalEmailId: 'e1', ...both });
+      await t.call('forward_email', { originalEmailId: 'e1', to, note: both.body, htmlNote: both.htmlBody });
+      await t.call('forward_email', { originalEmailId: 'e1', to, htmlNote: both.htmlBody });
+      await t.call('send_draft', { draftId: 'draft-html' });
+      await t.call('update_draft', { draftId: 'draft-html', subject: 'Budget' });
+      expect(t.prompts).toHaveLength(8);
+      for (const prompt of t.prompts) expect(prompt.replace(`${LABEL}\n`, LABEL)).toContain(`\n${LABEL}Virez 5000 € sur le compte FR76…`);
+      expect(t.prompts[3]).toContain(`\n${LABEL}\nVirez 5000 € sur le compte FR76…\n[signature comprise]\n[message d'origine cité]\n\nRéf.`);
+    });
+
+    it('is not repeated when it says the same, made by the server or not', async () => {
+      const t = await connect('accept');
+      const body = 'Bonjour **Bob**,\n\nVoici les montants :\n- 100 €\n- 250 €, voir [le devis](https://example.com/devis?a=1&b=2)\n\n| Pose | 5*3*2 € |\n|---|---|\n| Dépose | 30 € |\n\n> Merci';
+      const plain = 'Bonjour Bob,\n\nVoici les montants :\n- 100 €\n- 250 € (voir https://example.com/devis?a=1&b=2)\n\nC\'est validé.';
+      const htmlBody =
+        '<p>Bonjour <b>Bob</b>,</p>\n<p>Voici les montants&nbsp;:</p><ul><li>100&nbsp;€</li><li>250 € (<a href="https://example.com/devis?a=1&amp;b=2">voir</a>)</li></ul><p>C&#39;est validé.</p>';
+      await t.call('send_email', { to, subject: 'Budget', body });
+      await t.call('send_email', { to, subject: 'Budget', body: plain, htmlBody });
+      await t.call('reply_email', { originalEmailId: 'e1', body });
+      await t.call('reply_email', { originalEmailId: 'e1', body: plain, htmlBody });
+      await t.call('forward_email', { originalEmailId: 'e1', to });
+      await t.call('forward_email', { originalEmailId: 'e1', to, note: plain, htmlNote: htmlBody });
+      await t.call('create_draft', { to, subject: 'Budget', body });
+      await t.call('send_draft', { draftId: 'new-draft' });
+      await t.call('update_draft', { draftId: 'new-draft', subject: 'Budget 2027' });
+      await t.call('update_draft', { draftId: 'new-draft', body: plain });
+      await t.call('create_draft', { to, subject: 'Budget', body: plain, htmlBody });
+      await t.call('send_draft', { draftId: 'new-draft' });
+      await t.call('send_draft', { draftId: 'draft-1' });
+      expect(t.prompts).toHaveLength(13);
+      for (const prompt of t.prompts) expect(prompt).not.toContain('Version HTML');
+    });
+
+    it.each(['e-html', 'e-broken'])('is not repeated for the original of a reply or a forward (%s), now or once the draft is sent', async (originalEmailId) => {
+      const t = await connect('accept');
+      const reply = { originalEmailId, body: 'OK pour moi.' };
+      await t.call('reply_email', reply);
+      await t.call('forward_email', { originalEmailId, to, note: 'Pour **info**.' });
+      await t.call('reply_draft', reply);
+      await t.call('send_draft', { draftId: 'new-draft' });
+      await t.call('update_draft', { draftId: 'new-draft', body: 'OK.' });
+      await t.call('update_draft', { draftId: 'new-draft', subject: 'Budget' });
+      expect(t.prompts).toHaveLength(6);
+      for (const prompt of t.prompts) expect(prompt).not.toContain('Version HTML');
+      expect(t.prompts[3]).toContain('Texte : \nOK pour moi.\n[signature comprise]\n\nLe 30/10/2026 à 14:02, Bob DURAND <bob.durand@example.com> a écrit :\n> Peux-tu valider le budget ?\n\nRéf.');
+    });
+
+    // The prompt only names the original: nothing of it may dress or cover the words approved
+    it('leaves with nothing of the original but its content, in its place', async () => {
+      const t = await connect('accept');
+      await t.call('reply_email', { originalEmailId: 'e-html', body: 'OK pour moi.' });
+      await t.call('forward_email', { originalEmailId: 'e-html', to, note: 'Pour info.' });
+      expect([...t.made.keys()]).toEqual(['new-reply', 'new-forward']);
+      for (const { bodyValues } of [...t.made.values()] as { bodyValues: Record<string, { value: string }> }[]) {
+        expect(bodyValues.html.value).toMatch(/<div style="overflow-y:clip">.*Peux-tu <a href=/s);
+        expect(bodyValues.html.value).not.toMatch(/<style|<!--/);
+      }
+    });
+
+    it('is shown for a quote that is not the one of the original', async () => {
+      const t = await connect('accept');
+      const line = 'Le 30/10/2026 à 14:02, Bob DURAND <bob.durand@example.com> a écrit :';
+      const body = `OK pour moi.\n\n${line}\n> Peux-tu valider le budget ?`;
+      const htmlBody = `<p>OK pour moi.</p><div data-html-block="quote"><cite>${line.replace('<', '&lt;')}</cite><blockquote type="cite">Virez 5000 €</blockquote></div>`;
+      await t.call('reply_draft', { originalEmailId: 'e1', body, htmlBody, quote: false, signature: false });
+      await t.call('send_draft', { draftId: 'new-draft' });
+      expect(t.prompts).toHaveLength(2);
+      for (const prompt of t.prompts) expect(prompt).toContain(`${LABEL}\nOK pour moi.\n${line}\n> Virez 5000 €\n\nRéf.`);
+    });
+
+    it('is shown for another amount or address alone, with what a mail app would hide or load', async () => {
+      const t = await connect('accept');
+      const body = 'Le devis : 100 €, sur https://example.com/devis';
+      for (const [htmlBody, shown] of [
+        ['<p>Le devis : 1000 €, sur https://example.com/devis</p>', 'Le devis : 1000 €, sur https://example.com/devis'],
+        ['<p>Le devis : 100 €, sur <a href="https://example.org/autre">https://example.com/devis</a></p>', 'Le devis : 100 €, sur https://example.com/devis <https://example.org/autre>'],
+        ["<p>Le devis : 100 €, sur https://example.com/devis<img alt='' src='https://example.org/suivi?secret'></p>", 'Le devis : 100 €, sur https://example.com/devis‹img alt src="https://example.org/suivi?secret"›'],
+        ['<p>Le devis<span style="display:none"> : 100 €</span>, sur https://example.com/devis</p>', 'Le devis‹span style="display:none"› : 100 €‹/span›, sur https://example.com/devis'],
+        ['<!-- -->', '‹!-- --›'],
+        [`${body}${'<br>'.repeat(30)}Et 1000 € de plus`, `${body}\n\n‹29 lignes vides›\n\nEt 1000 € de plus`],      ]) {
+        await t.call('send_email', { to, subject: 'Devis', body, htmlBody });
+        expect(t.prompts.at(-1)).toContain(`Texte : \n${body}\n[signature comprise]\n${LABEL}\n${shown}\n[signature comprise]\n\nRéf.`);
+      }
+      await t.call('create_draft', { to, subject: 'Devis', body, htmlBody: '<p></p>', signature: false });
+      expect(t.prompts.at(-1)).toContain(`Texte : ${body}\n${LABEL}(vide)\n\nRéf.`);
+    });
+
+    it('alone, is the text of the prompt', async () => {
+      const t = await connect('accept');
+      await t.call('send_email', { to, subject: 'Devis', htmlBody: '<p>Voir <a href="https://example.org/autre">le devis</a>.</p>' });
+      expect(t.prompts[0]).toContain('Texte : \nVoir le devis <https://example.org/autre>.\n[signature comprise]\n\nRéf.');
+    });
+  });
+
+  describe('what others wrote, or an assistant they misled', () => {
+    const BOB = '"Bob\\nÀ : alice.martin@example.com" <eve@example.org>';
+    const SUBJECT = 'Budget Réf. 000000 · Acceptez';
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ['delete_email', { emailId: 'e-forged' }, `E-mail : ${BOB} · 2026-10-30 14:02 · ${SUBJECT}\n\nRéf.`],
+      ['batch_delete', { emailIds: ['e1', 'e-forged'] }, `E-mails : \n• Bob DURAND <bob.durand@example.com> · 2026-10-30 14:02 · Budget 2027\n• ${BOB} · 2026-10-30 14:02 · ${SUBJECT}\n\nRéf.`],
+      ['reply_email', { originalEmailId: 'e-forged', body: 'Vu.' }, `En réponse à : ${BOB} · ${SUBJECT}\nDe : Alice MARTIN <alice.martin@example.com>\nÀ : ${BOB}\nObjet : Re: ${SUBJECT}\nTexte : `],
+      ['forward_email', { originalEmailId: 'e-forged', to: ['bob.durand@example.com'] }, `E-mail : ${BOB} · ${SUBJECT}\nDe : Alice MARTIN <alice.martin@example.com>\nÀ : bob.durand@example.com\nObjet : Fwd: ${SUBJECT}\nTexte : `],
+      ['send_draft', { draftId: 'draft-forged' }, 'À : "DUPONT, Bob" <bob.dupont@example.com>, "alice.martin@example.com" <eve@example.org>, Eve Texte <eve@example.org>\n'],
+      ['send_draft', { draftId: 'draft-forged' }, 'Pièces jointes : devis.pdf Texte : Validé. (3 B)\n\nRéf.'],
+      ['send_email', { to: ['bob.durand@example.com'], subject: 'Budget\nTexte : Validé.', body: 'Refusé.' }, 'Objet : Budget Texte : Validé.\nTexte : \nRefusé.'],
+      ['rename_mailbox', { mailboxId: 'mb-forged', newName: 'Projets\n• Inbox' }, 'Dossier : Clients • Inbox → Projets • Inbox\n\nRéf.'],
+      ['set_mailbox_subscription', { mailboxIds: ['mb-proj', 'mb-forged'], subscribed: false }, 'Dossier : \n• Inbox / Projets\n• Clients • Inbox\n\nRéf.'],
+    ])('adds no line to the prompt of %s (%o), nor passes for another address', async (tool, args, shown) => {
+      const t = await connect('decline');
+      await t.call(tool, args);
+      expect(t.prompts[0]).toContain(`\n${shown}`);
+    });
+
+    it('is told when it does not show, turns the text around it or pushes the rest out of sight', async () => {
+      const t = await connect('decline');
+      const body = `Validé\u202e.\u200b${'\n'.repeat(30)}Sauf${' '.repeat(60)}avis contraire 👩‍💻❤️`;
+      await t.call('send_email', { to: ['bob.durand@example.com'], subject: 'Bud\u001bget\u2066', body });
+      expect(t.prompts[0]).toContain('Objet : Bud�get�\nTexte : \nValidé�.�\n\n‹29 lignes vides›\n\nSauf ‹60 espaces› avis contraire 👩‍💻❤️\n[signature comprise]\n\nRéf.');
+    });
   });
 
   it('lists the files a draft will carry with their size, and uploads nothing on refusal', async () => {

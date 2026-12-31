@@ -7,7 +7,7 @@ import type { Logger } from '../../config/logger.js';
 import type { JmapClient } from '../../jmap/client.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { htmlToText, textToHtml } from './draft-body.js';
-import { bodyInner } from './quote.js';
+import { bodyInner } from './html-page.js';
 
 const ORDER = LINAGORA_CAPABILITIES.jamesIdentitySortOrder;
 const LAST = Number.MAX_SAFE_INTEGER;

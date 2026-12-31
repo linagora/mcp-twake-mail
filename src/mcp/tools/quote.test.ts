@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyInner, buildQuote, findQuote } from './quote.js';
+import { buildQuote, findQuote } from './quote.js';
 
 const o = {
   from: [{ name: 'Bob DURAND', email: 'bob@x' }],
@@ -23,7 +23,7 @@ describe('buildQuote', () => {
 
   it('quotes the HTML body in the block Twake Mail makes for its own, without scripts or styles', () => {
     const { html } = buildQuote(o, { language: 'en', timeZone: 'UTC' });
-    expect(html).toMatch(/^<div data-html-block="quote"><cite style="[^"]+">On 2026-10-30 13:02, Bob DURAND &lt;bob@x&gt; wrote:<\/cite><blockquote type="cite" style="[^"]+"><p>Peux-tu valider \?<\/p><\/blockquote><\/div>$/);
+    expect(html).toMatch(/^<div data-html-block="quote"><cite style="[^"]+">On 2026-10-30 13:02, Bob DURAND &lt;bob@x&gt; wrote:<\/cite><blockquote type="cite" style="[^"]+"><div style="overflow-y:clip"><p>Peux-tu valider \?<\/p><\/div><\/blockquote><\/div>$/);
     expect(html).not.toMatch(/script|<style/);
   });
 
@@ -68,10 +68,10 @@ describe('findQuote', () => {
     const quote = '<div class="quote" style="font-size:14px"><p>Le …, Bob a écrit :</p><blockquote type="cite"><p>Budget ?</p></blockquote></div>';
     expect(findQuote(text, `<!DOCTYPE html><html><body>\n<p>Oui.</p>\n<br>\n${quote}\n</body></html>`)?.html).toBe(quote);
   });
-});
 
-describe('bodyInner', () => {
-  it('keeps a fragment as it is', () => {
-    expect(bodyInner('<p>a</p>')).toBe('<p>a</p>');
+  it('takes a short time, whatever the draft', () => {
+    const start = performance.now();
+    expect(findQuote(text, '<div class="quote">'.repeat(40_000))).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

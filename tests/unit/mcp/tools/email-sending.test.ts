@@ -901,7 +901,7 @@ describe('Email Sending Tools', () => {
       // then the original, as a reply draft quotes it
       const quoted = await reply({ quote: true });
       expect(quoted.text).toBe('This is my **reply**.\n\n-- \nBest regards,\nJohn Doe\n\nSender <sender@example.com> wrote:\n> Shall we?');
-      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/div>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><p>Shall <i>we<\/i>\?<\/p><\/blockquote>/);
+      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/div>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><div style="overflow-y:clip"><p>Shall <i>we<\/i>\?<\/p><\/div><\/blockquote>/);
       const own = await reply({ quote: true, htmlBody: '<p>Mine</p>' });
       expect(own.text).toBe(quoted.text);
       expect(own.html).toMatch(/<p>Mine<\/p>[\s\S]*John Doe[\s\S]*<blockquote/);
@@ -1112,8 +1112,10 @@ describe('Email Sending Tools', () => {
               from: [{ email: 'sender@example.com' }],
               to: [{ email: 'me@example.com' }],
               sentAt: '2026-01-15T10:00:00Z',
-              textBody: [{ partId: 'text1' }],
-              bodyValues: { text1: { value: 'Original body' } },
+              // a message without HTML: its text is given for both
+              textBody: [{ partId: 'text1', type: 'text/plain' }],
+              htmlBody: [{ partId: 'text1', type: 'text/plain' }],
+              bodyValues: { text1: { value: 'Original body\n5 < 6' } },
               attachments: [],
             }],
           }, 'getOriginal'],
@@ -1152,6 +1154,7 @@ describe('Email Sending Tools', () => {
       const htmlBodyValue = emailSetCall[1].create.forward.bodyValues.html.value;
       // in one font, the forwarded content included
       expect(htmlBodyValue).toMatch(/^<div style="font-family:[^"]+">\n<div>FYI - <strong>check<\/strong> this out!<\/div>\n<div>&nbsp;<\/div>\n<div style=[\s\S]*Forwarded message[\s\S]*Original body[\s\S]*<\/div>\n<\/div>$/);
+      expect(htmlBodyValue).toContain('Original body<br/>5 &lt; 6');
     });
 
     it('should not duplicate Fwd: prefix', async () => {

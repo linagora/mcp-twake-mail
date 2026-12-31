@@ -23,6 +23,16 @@ describe('textToHtml', () => {
 describe('htmlToText', () => {
   it('converts basic HTML to readable text', () => {
     expect(htmlToText('<p>Hello <b>you</b></p><p>A&amp;B<br>next</p>')).toBe('Hello you\n\nA&B\nnext');
+    expect(htmlToText('<link href="x"><ul><li class="x">un</ul> 3 < 5 et 7 > 6 \t\n<!-- x --><b')).toBe('• un 3 < 5 et 7 > 6');
+  });
+
+  // An original without a text version is read here too
+  it('takes a short time, whatever the HTML', () => {
+    for (const piece of [' ', '\t', '<', '<li', '<!--', '<br', '</p']) {
+      const start = performance.now();
+      htmlToText(`<p>a${piece.repeat(200_000)}b`);
+      expect(performance.now() - start, piece).toBeLessThan(1000);
+    }
   });
 });
 

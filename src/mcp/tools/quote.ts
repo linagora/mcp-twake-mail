@@ -2,8 +2,10 @@
  * The quoted original below a reply: the attribution line ("On …, X wrote:"), then the original
  * text with "> " lines (RFC 3676) and its HTML in a blockquote.
  */
+import type { JmapClient } from '../../jmap/client.js';
 import { escapeHtml, htmlToText, textToHtml } from './draft-body.js';
-import { formatAddress, type Original } from './reply.js';
+import { bodyInner, held } from './html-page.js';
+import { formatAddress, ORIGINAL_PROPERTIES, type Original } from './reply.js';
 
 export interface QuoteSource extends Original {
   text?: string;
@@ -29,12 +31,6 @@ function attribution(o: QuoteSource, language: 'en' | 'fr', timeZone?: string): 
   return date ? `${date}, ${who} ${verb}` : `${who} ${verb}`;
 }
 
-/** The inside of <body> (or the fragment itself), without scripts or styles. */
-export function bodyInner(html: string): string {
-  const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  return (m ? m[1] : html).replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
-}
-
 /**
  * The HTML of an original once quoted: its empty lines written so that the editor of Twake Mail shows one (see EMPTY_LINE),
  * and its own signature and quote mere content, which that editor would else take for the ones of the reply.
@@ -50,9 +46,9 @@ export function buildQuote(o: QuoteSource, opts: { language: 'en' | 'fr'; timeZo
   const header = attribution(o, opts.language, opts.timeZone);
   const source = (o.text ?? (o.html ? htmlToText(bodyInner(o.html)) : '')).replace(/\r\n/g, '\n').trimEnd();
   const lines = source ? source.split('\n').map((l) => (l.startsWith('>') ? `>${l}` : `> ${l}`)) : [];
-  const inner = o.html ? asContent(o.html) : textToHtml(o.text ?? '');
+  const inner = asContent(o.html ?? '') || textToHtml(o.text ?? '');
   // the block Twake Mail makes for its own quotes, by which its editors know it
-  const quoted = inner ? `<blockquote type="cite" style="margin:0 8px;padding:0 12px;border-left:5px solid #eee">${inner}</blockquote>` : '';
+  const quoted = inner ? `<blockquote type="cite" style="margin:0 8px;padding:0 12px;border-left:5px solid #eee">${held(inner)}</blockquote>` : '';
   return {
     text: [header, ...lines].join('\n'),
     html: `<div data-html-block="quote"><cite style="text-align:left;display:block">${escapeHtml(header)}</cite>${quoted}</div>`,
@@ -73,12 +69,44 @@ export function quoteOriginal(o: OriginalWithBody, opts: { language: 'en' | 'fr'
 }
 
 /**
+ * The quote of a stored reply draft, made from its original again: one that was changed since, or made up, is not the same.
+ * None when the original cannot be read.
+ */
+export async function quoteAgain(
+  jmap: JmapClient,
+  { threadId, inReplyTo }: { threadId?: string; inReplyTo?: string[] | null },
+  opts: { language: 'en' | 'fr'; timeZone?: string }
+): Promise<{ text: string; html: string } | undefined> {
+  if (!threadId || !inReplyTo?.length) return undefined;
+  try {
+    const accountId = jmap.getPrimaryAccountId();
+    const [, thread] = await jmap.requestSettled((b) => {
+      const get = b.call('Thread/get', { accountId, ids: [threadId] });
+      return [get, b.call('Email/get', { accountId, '#ids': get.ref('/list/*/emailIds'), properties: ['id', 'messageId'] })] as const;
+    });
+    const original = thread.ok ? thread.value.list.find(({ messageId }) => messageId?.includes(inReplyTo[0])) : undefined;
+    if (!original) return undefined;
+    const { list } = await jmap.call('Email/get', {
+      accountId,
+      ids: [original.id],
+      properties: [...ORIGINAL_PROPERTIES, 'textBody', 'htmlBody', 'bodyValues'],
+      fetchTextBodyValues: true,
+      fetchHTMLBodyValues: true,
+    });
+    return list[0] && quoteOriginal(list[0], opts);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The quote of an existing reply draft (as buildQuote made it, `class="quote"` before 7.2.0, or as Twake Mail saved it),
  * to keep it when the draft's body changes: the attribution line and its "> " lines at the end of the text, the quote
  * block at the end of the HTML.
  */
-export function findQuote(text: string | undefined, html: string | undefined): { text: string; html: string } | undefined {
+export function findQuote(text: string | undefined, html = ''): { text: string; html: string } | undefined {
   const t = /(?:^|\n\n)([^\n]+\n\n?>[^\n]*(?:\n>[^\n]*)*)\s*$/.exec(text?.replace(/\r\n/g, '\n') ?? '');
-  const h = /<div (?:data-html-block|class)="quote"[^>]*>[\s\S]*<\/div>(?=\s*(?:<\/body>|$))/.exec(html ?? '');
+  const from = html.search(/<div (?:data-html-block|class)="quote"/);
+  const h = from < 0 ? null : /^[^]*<\/div>(?=\s*(?:<\/body>|$))/.exec(html.slice(from));
   return t && h ? { text: t[1], html: h[0] } : undefined;
 }

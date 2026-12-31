@@ -128,8 +128,14 @@ const markdown = new Marked({
   },
 });
 
+/** A line that starts with so many quotes and lists, one inside the other, that reading them would fail. Nobody writes it. */
+const TOO_DEEP = /^([ \t]*(>|([-+*]|\d{1,9}[.)])(?=[ \t]))){50}/m;
+
 /** The text of an e-mail as HTML. Every `<` of the text is escaped: the tags found here are the ones made above. */
 export function markdownBody(text: string): string {
-  const html = markdown.parser(apart(markdown.lexer(text.trim())));
+  // Marked takes long to read many spaces in a row, and HTML shows them as one
+  const source = text.trim().replace(/ {100,}/g, ' '.repeat(100));
+  if (TOO_DEEP.test(source)) return `<div>${escapeHtml(source).replaceAll('\n', '<br>')}</div>`;
+  const html = markdown.parser(apart(markdown.lexer(source)));
   return html.replace(/<([a-z][a-z0-9]*)/g, (tag, name: string) => (STYLES[name] ? `${tag} style="${STYLES[name]}"` : tag)).trim();
 }
