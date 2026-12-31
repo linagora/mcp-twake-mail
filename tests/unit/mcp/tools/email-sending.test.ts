@@ -901,7 +901,7 @@ describe('Email Sending Tools', () => {
       // then the original, as a reply draft quotes it
       const quoted = await reply({ quote: true });
       expect(quoted.text).toBe('This is my **reply**.\n\n-- \nBest regards,\nJohn Doe\n\nSender <sender@example.com> wrote:\n> Shall we?');
-      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/div>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><p>Shall <i>we<\/i>\?<\/p><\/blockquote>/);
+      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/div>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><div style="overflow-y:clip"><p>Shall <i>we<\/i>\?<\/p><\/div><\/blockquote>/);
       const own = await reply({ quote: true, htmlBody: '<p>Mine</p>' });
       expect(own.text).toBe(quoted.text);
       expect(own.html).toMatch(/<p>Mine<\/p>[\s\S]*John Doe[\s\S]*<blockquote/);

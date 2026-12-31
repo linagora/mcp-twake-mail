@@ -4,7 +4,11 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Security
+- The original in a reply or a forward stays in its place. Someone could write an e-mail that, once quoted or forwarded, hid the words of the user from the recipients or put others over them, with its style sheet in a forward and the style of its tags in both, while the prompt only named the original; another one could block the server. It is now read as a browser reads it, then written again with every tag closed, without style sheets, comments, nor the styles that take a text out of its place. A forwarded message may lose the part of its look that came from a style sheet.
+
 ### Fixed
+- The quote of an original that holds a whole page, as some mail apps write their answers, no longer stops at the end of that page.
 - `forward_email` keeps the line ends of a message without HTML.
 
 ## [7.3.0] - 2026-12-31

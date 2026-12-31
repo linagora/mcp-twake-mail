@@ -62,6 +62,7 @@
     "oauth-callback": "^3.1.1",
     "open": "^11.0.4",
     "openid-client": "^6.8.8",
+    "parse5": "^8.1.1",
     "pino": "^10.3.0",
     "zod": "^4.3.6"
   },

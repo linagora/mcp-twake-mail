@@ -12,6 +12,7 @@ import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
 import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
+import { asBlock } from './html-page.js';
 import { defaultFirst, inOrder, signatureOf } from './identities.js';
 import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 import { quoteOriginal } from './quote.js';
@@ -900,7 +901,7 @@ From: ${escapeHtml(originalFromStr)}<br/>
 Date: ${escapeHtml(originalDate)}<br/>
 Subject: ${escapeHtml(originalSubject)}<br/>
 To: ${escapeHtml(originalToStr)}</p>
-${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')}</p>`}
+${asBlock(originalHtmlBody) || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')}</p>`}
 </div>`;
 
         const noteHtml = htmlNote ? `<div>${htmlNote}</div>` : markdownBody(note ?? '');

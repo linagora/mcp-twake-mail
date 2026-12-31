@@ -3,6 +3,7 @@
  * text with "> " lines (RFC 3676) and its HTML in a blockquote.
  */
 import { escapeHtml, htmlToText, textToHtml } from './draft-body.js';
+import { bodyInner, held } from './html-page.js';
 import { formatAddress, type Original } from './reply.js';
 
 export interface QuoteSource extends Original {
@@ -29,12 +30,6 @@ function attribution(o: QuoteSource, language: 'en' | 'fr', timeZone?: string): 
   return date ? `${date}, ${who} ${verb}` : `${who} ${verb}`;
 }
 
-/** The inside of <body> (or the fragment itself), without scripts or styles. */
-export function bodyInner(html: string): string {
-  const m = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  return (m ? m[1] : html).replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
-}
-
 /**
  * The HTML of an original once quoted: its empty lines written so that the editor of Twake Mail shows one (see EMPTY_LINE),
  * and its own signature and quote mere content, which that editor would else take for the ones of the reply.
@@ -50,9 +45,9 @@ export function buildQuote(o: QuoteSource, opts: { language: 'en' | 'fr'; timeZo
   const header = attribution(o, opts.language, opts.timeZone);
   const source = (o.text ?? (o.html ? htmlToText(bodyInner(o.html)) : '')).replace(/\r\n/g, '\n').trimEnd();
   const lines = source ? source.split('\n').map((l) => (l.startsWith('>') ? `>${l}` : `> ${l}`)) : [];
-  const inner = o.html ? asContent(o.html) : textToHtml(o.text ?? '');
+  const inner = asContent(o.html ?? '') || textToHtml(o.text ?? '');
   // the block Twake Mail makes for its own quotes, by which its editors know it
-  const quoted = inner ? `<blockquote type="cite" style="margin:0 8px;padding:0 12px;border-left:5px solid #eee">${inner}</blockquote>` : '';
+  const quoted = inner ? `<blockquote type="cite" style="margin:0 8px;padding:0 12px;border-left:5px solid #eee">${held(inner)}</blockquote>` : '';
   return {
     text: [header, ...lines].join('\n'),
     html: `<div data-html-block="quote"><cite style="text-align:left;display:block">${escapeHtml(header)}</cite>${quoted}</div>`,
