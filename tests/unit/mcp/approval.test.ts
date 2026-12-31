@@ -402,6 +402,13 @@ describe('prior approval of writes', () => {
       await t.call(tool, args);
       expect(t.prompts[0]).toContain(`\n${shown}`);
     });
+
+    it('is told when it does not show, turns the text around it or pushes the rest out of sight', async () => {
+      const t = await connect('decline');
+      const body = `Validé\u202e.\u200b${'\n'.repeat(30)}Sauf${' '.repeat(60)}avis contraire 👩‍💻❤️`;
+      await t.call('send_email', { to: ['bob.durand@example.com'], subject: 'Bud\u001bget\u2066', body });
+      expect(t.prompts[0]).toContain('Objet : Bud�get�\nTexte : \nValidé�.�\n\n‹29 lignes vides›\n\nSauf ‹60 espaces› avis contraire 👩‍💻❤️\n[signature comprise]\n\nRéf.');
+    });
   });
 
   it('lists the files a draft will carry with their size, and uploads nothing on refusal', async () => {

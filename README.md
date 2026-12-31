@@ -199,6 +199,7 @@ Ref. 3f9a1c · Accept to do it now, refuse to cancel.
 
 - Sending tools show the e-mail as it will leave: sender, the recipients the server computed (reply-all included), subject, text and attachments. Your signature, and the original that `reply_email` quotes, are named rather than repeated. `send_draft` reads the draft back first.
 - An e-mail leaves in two versions, plain text and HTML, and most mail apps show the HTML one. When it does not say what the text says, the prompt shows it too, as text. What may hide, move or add words in it is told between `‹` and `›`: a tag, a style, an image, many empty lines. So is the address of a link, after its text, when that text does not show it.
+- Characters that do not show, or that turn the text around them, are told as `�`, and long blanks between `‹` and `›`.
 - Other tools list the e-mails they touch (sender, date, subject; at most 10 shown) and the folders by name.
 - The server acts only on *accept*. A refusal, a dismissal, a timeout or an error sends and changes nothing, and the tool tells the assistant not to retry.
 - A client without elicitation support gets an error and nothing is done. Set `JMAP_APPROVAL=client` only if your MCP client asks you to confirm every write tool itself.

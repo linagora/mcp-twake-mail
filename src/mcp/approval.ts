@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { JmapMethodError } from '@linagora/jmap-client-ts';
 import type { JmapClient } from '../jmap/client.js';
-import { readHtml, saysTheSame } from './html-text.js';
+import { readHtml, saysTheSame, tellBlanks } from './html-text.js';
 import { htmlPage, inPlainFont, signedHtml } from './tools/draft-body.js';
 import { humanSize } from './tools/files.js';
 import { quoteAgain } from './tools/quote.js';
@@ -135,6 +135,9 @@ type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean
 
 const MAX_TEXT = 3000;
 
+/** Characters that show as nothing, or turn the text around them. The joiners and the variation selectors stay: emoji are made with them. */
+const UNSEEN = /(?![\n\t]|\p{Join_Control}|[\ufe00-\ufe0f])[\p{Cs}\p{Cc}\p{DI}]/gu;
+
 export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions, 'language' | 'as'>, ref: string): string {
   const L = LABELS[opts.language];
   const sep = opts.language === 'fr' ? ' : ' : ': ';
@@ -145,7 +148,8 @@ export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions
     const items = [given ?? []].flat().map((item) => (label === 'text' || label === 'html' ? item : item.replace(/\s+/g, ' ').trim()));
     const raw = items.length > 1 ? items.map((item) => `• ${item}`).join('\n') : items[0];
     if (!raw) continue;
-    const value = raw.length > MAX_TEXT ? `${raw.slice(0, MAX_TEXT)}… (+${raw.length - MAX_TEXT})` : raw;
+    const seen = tellBlanks(raw.replace(UNSEEN, '\u{fffd}'), opts.language);
+    const value = seen.length > MAX_TEXT ? `${seen.slice(0, MAX_TEXT)}… (+${seen.length - MAX_TEXT})` : seen;
     lines.push(value.includes('\n') ? `${L[label]}${sep}\n${value}` : `${L[label]}${sep}${value}`);
   }
   lines.push('', `${L.ref} ${ref} · ${L.footer}`);
