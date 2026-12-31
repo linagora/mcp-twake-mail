@@ -104,8 +104,9 @@ export async function quoteAgain(
  * to keep it when the draft's body changes: the attribution line and its "> " lines at the end of the text, the quote
  * block at the end of the HTML.
  */
-export function findQuote(text: string | undefined, html: string | undefined): { text: string; html: string } | undefined {
+export function findQuote(text: string | undefined, html = ''): { text: string; html: string } | undefined {
   const t = /(?:^|\n\n)([^\n]+\n\n?>[^\n]*(?:\n>[^\n]*)*)\s*$/.exec(text?.replace(/\r\n/g, '\n') ?? '');
-  const h = /<div (?:data-html-block|class)="quote"[^>]*>[\s\S]*<\/div>(?=\s*(?:<\/body>|$))/.exec(html ?? '');
+  const from = html.search(/<div (?:data-html-block|class)="quote"/);
+  const h = from < 0 ? null : /^[^]*<\/div>(?=\s*(?:<\/body>|$))/.exec(html.slice(from));
   return t && h ? { text: t[1], html: h[0] } : undefined;
 }

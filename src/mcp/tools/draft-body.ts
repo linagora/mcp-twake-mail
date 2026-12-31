@@ -48,20 +48,23 @@ export function textToHtml(text: string): string {
     .join(`\n${EMPTY_LINE}\n`);
 }
 
-/** Rough HTML to text, used only when the caller gives htmlBody without body. */
+/**
+ * Rough HTML to text, when there is an HTML version only: given by the caller, or of an original. Each expression goes through a
+ * text once, whatever it is: a tag that nothing closes ends with the text, and spaces are read from the first one.
+ */
 export function htmlToText(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
+    .replace(/<li\b[^>]*(>|$)/gi, '• ')
+    .replace(/<(?=[a-z/!?])[^>]*(>|$)/gi, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&amp;/g, '&')
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

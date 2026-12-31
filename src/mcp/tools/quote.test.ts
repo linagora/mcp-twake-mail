@@ -68,4 +68,10 @@ describe('findQuote', () => {
     const quote = '<div class="quote" style="font-size:14px"><p>Le …, Bob a écrit :</p><blockquote type="cite"><p>Budget ?</p></blockquote></div>';
     expect(findQuote(text, `<!DOCTYPE html><html><body>\n<p>Oui.</p>\n<br>\n${quote}\n</body></html>`)?.html).toBe(quote);
   });
+
+  it('takes a short time, whatever the draft', () => {
+    const start = performance.now();
+    expect(findQuote(text, '<div class="quote">'.repeat(40_000))).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
 });

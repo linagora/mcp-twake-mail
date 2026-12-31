@@ -9,6 +9,7 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 - A name or a subject stays on its line in a prompt, and a name that could pass for another address, or for several, is between quotes. They may come from the sender of an e-mail, who could add lines to the prompt, such as a second `To:`.
 - A prompt tells the characters that do not show or that turn the text around them, as `�`, and the long blanks that would push the rest of a text out of sight.
 - The original in a reply or a forward stays in its place. Someone could write an e-mail that, once quoted or forwarded, hid the words of the user from the recipients or put others over them, with its style sheet in a forward and the style of its tags in both, while the prompt only named the original; another one could block the server. It is now read as a browser reads it, then written again with every tag closed, without style sheets, comments, nor the styles that take a text out of its place. A forwarded message may lose the part of its look that came from a style sheet.
+- The time to read a text follows its size, no longer the square of it: 100,000 spaces in a row in an HTML original took more than four seconds, and twice as many four times longer, during which the server answered nothing. A text with thousands of `>` at the start of a line made the tool fail; it now shows as it is written.
 
 ### Fixed
 - The quote of an original that holds a whole page, as some mail apps write their answers, no longer stops at the end of that page.

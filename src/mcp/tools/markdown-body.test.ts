@@ -89,6 +89,17 @@ describe('markdownBody', () => {
     expect(bare(markdownBody('\\*littéral\\*, \\[x\\], \\`y\\`\n\\# pas un titre'))).toBe('<div>*littéral*, [x], `y`<br># pas un titre</div>');
   });
 
+  it('shows a text too deep to be read as it is written, and takes a short time whatever the text', () => {
+    for (const mark of ['> ', '>', '1. ', '+ ', ' * ']) {
+      const text = `Un\n${mark.repeat(20_000)}deux`;
+      expect(seen(markdownBody(text)), mark).toBe(text);
+    }
+    expect(bare(markdownBody(`${'> '.repeat(20)}un`))).toContain('<div>un</div>');
+    const start = performance.now();
+    markdownBody(`un${' '.repeat(200_000)}deux`);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it('is empty for an empty text', () => {
     expect(markdownBody('  \n ')).toBe('');
   });
