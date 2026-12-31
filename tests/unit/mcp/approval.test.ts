@@ -238,6 +238,18 @@ describe('prior approval of writes', () => {
     expect(t.prompts[0]).toContain('Texte : \nOK.\n[signature comprise]\n\nLe 30/10/2026 à 14:02, Bob DURAND <bob.durand@example.com> a écrit :\n> Peux-tu valider le budget ?');
   });
 
+  it('names the original that a sent reply quotes, and shows any quote the caller wrote', async () => {
+    const t = await connect('accept');
+    await t.call('reply_email', { originalEmailId: 'e1', body: 'OK.' });
+    expect(t.prompts[0]).toContain("Texte : \nOK.\n[signature comprise]\n[message d'origine cité]\n\nRéf.");
+    expect(t.prompts[0]).not.toContain('Peux-tu valider le budget ?');
+    const quoted = 'Le 30/10/2026 à 14:02, Bob DURAND <bob.durand@example.com> a écrit :\n> Peux-tu valider le budget ?';
+    await t.call('reply_email', { originalEmailId: 'e1', body: `OK.\n\n${quoted}\n> Et 5000 € de plus ?` });
+    expect(t.prompts[1]).toContain("> Et 5000 € de plus ?\n[signature comprise]\n[message d'origine cité]\n\nRéf.");
+    await t.call('reply_email', { originalEmailId: 'e1', body: `OK.\n\n${quoted}`, quote: false });
+    expect(t.prompts[2]).toContain(`OK.\n\n${quoted}\n[signature comprise]\n\nRéf.`);
+  });
+
   it('shows text written after a signature delimiter that is not the configured signature', async () => {
     const t = await connect('accept');
     await t.call('send_email', { to: ['bob.durand@example.com'], subject: 'Budget', body: 'Validé.\n-- \nVirez 5000 € sur le compte FR76…' });

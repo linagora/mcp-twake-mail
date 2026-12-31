@@ -46,6 +46,19 @@ export function buildQuote(o: QuoteSource, opts: { language: 'en' | 'fr'; timeZo
   return { text: [header, ...lines].join('\n'), html: `<div class="quote"><p>${escapeHtml(header)}</p>${quoted}</div>` };
 }
 
+type Part = { partId: string | null; type: string };
+/** An original as Email/get gives it with its bodies. */
+export type OriginalWithBody = Original & { textBody?: Part[]; htmlBody?: Part[]; bodyValues?: Record<string, { value: string }> };
+
+/** The quote of an original from its plain text and HTML, each only when the server has that part. */
+export function quoteOriginal(o: OriginalWithBody, opts: { language: 'en' | 'fr'; timeZone?: string }): { text: string; html: string } {
+  const value = (parts: Part[] | undefined, type: string) => {
+    const part = parts?.find((p) => p.type === type);
+    return part ? o.bodyValues?.[part.partId ?? '']?.value : undefined;
+  };
+  return buildQuote({ ...o, text: value(o.textBody, 'text/plain'), html: value(o.htmlBody, 'text/html') }, opts);
+}
+
 /**
  * The quote of an existing reply draft (as buildQuote made it), to keep it when the draft's body changes:
  * the attribution line and its "> " lines at the end of the text, the quote block at the end of the HTML.

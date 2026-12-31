@@ -11,9 +11,10 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
-import { buildDraftBody, inPlainFont, signedHtml, type DraftBody } from './draft-body.js';
+import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
 import { markdownBody } from './markdown-body.js';
-import { describeOriginal, replyRecipients, replySubject, threadingHeaders } from './reply.js';
+import { quoteOriginal } from './quote.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 /**
  * Annotations for send operations (not idempotent - each call sends a new email).
@@ -60,8 +61,8 @@ function appendSignature(body: string, signature: string, isHtml: boolean): stri
  * The text and HTML versions of an email to send, signed. Without htmlBody, the HTML is made from the text.
  * textBody/htmlBody instead of bodyStructure, as it's better supported.
  */
-function versions(body: string | undefined, htmlBody: string | undefined, signature?: SignatureContent): Partial<DraftBody> {
-  if (body && !htmlBody) return buildDraftBody({ body, signature });
+function versions(body: string | undefined, htmlBody: string | undefined, signature?: SignatureContent, quote?: DraftBodyInput['quote']): Partial<DraftBody> {
+  if (quote || (body && !htmlBody)) return buildDraftBody({ body, htmlBody, signature, quote });
   const bodyValues: DraftBody['bodyValues'] = {};
   if (body) bodyValues.text = { value: signature ? appendSignature(body, signature.text, false) : body };
   if (htmlBody) bodyValues.html = { value: signature ? appendSignature(htmlBody, signature.html, true) : htmlBody };
@@ -374,22 +375,24 @@ export function registerEmailSendingTools(
     {
       title: 'Reply to Email',
       description:
-        `Reply to an existing email with proper threading (In-Reply-To, References headers). Supports reply-all to include all original recipients. ${HOW_TO_WRITE}`,
+        `Reply to an existing email with proper threading (In-Reply-To, References headers). Supports reply-all to include all original recipients. ${HOW_TO_WRITE} ` +
+        'Below it, the original is quoted ("On …, X wrote:").',
       inputSchema: {
         originalEmailId: z.string().describe('ID of the email being replied to'),
-        body: z.string().describe('Text of the reply, in Markdown (without signature)'),
-        htmlBody: z.string().optional().describe('HTML version, to replace the one made from body (without signature)'),
+        body: z.string().describe('Text of the reply, in Markdown (without signature or quote)'),
+        htmlBody: z.string().optional().describe('HTML version, to replace the one made from body (without signature or quote)'),
         replyAll: z
           .boolean()
           .default(false)
           .describe('If true, reply to all original recipients'),
+        quote: z.boolean().default(true).describe('Quote the original below the signature (default true)'),
         from: z.string().email().optional().describe('Sender email address (uses default if not specified)'),
       },
       annotations: EMAIL_SEND_ANNOTATIONS,
     },
-    async ({ originalEmailId, body, htmlBody, replyAll, from }) => {
+    async ({ originalEmailId, body, htmlBody, replyAll, quote, from }) => {
       logger.debug(
-        { originalEmailId, hasBody: !!body, hasHtmlBody: !!htmlBody, replyAll, from },
+        { originalEmailId, hasBody: !!body, hasHtmlBody: !!htmlBody, replyAll, quote, from },
         'reply_email called'
       );
 
@@ -404,7 +407,9 @@ export function registerEmailSendingTools(
           b.call('Email/get', {
             accountId,
             ids: [originalEmailId],
-            properties: ['messageId', 'references', 'subject', 'from', 'to', 'cc', 'replyTo'],
+            properties: [...ORIGINAL_PROPERTIES, 'textBody', 'htmlBody', 'bodyValues'],
+            fetchTextBodyValues: true,
+            fetchHTMLBodyValues: true,
           }),
         ]);
 
@@ -527,6 +532,8 @@ export function registerEmailSendingTools(
         // Priority: explicit from parameter > defaultFrom config > identity.email
         const senderEmail = from || defaultFrom || identity.email;
         const senderName = identity.name; // Always use identity name
+        const { language, timeZone } = approverFor(server).opts;
+        const quoted = quote === false ? undefined : quoteOriginal(original, { language, timeZone });
 
         const emailCreate: Record<string, unknown> = {
           mailboxIds: { [draftsMailboxId]: true },
@@ -535,7 +542,7 @@ export function registerEmailSendingTools(
           subject,
           inReplyTo,
           references,
-          ...versions(body, htmlBody, signatureContent),
+          ...versions(body, htmlBody, signatureContent, quoted),
         };
 
         // Add cc if non-empty
@@ -554,7 +561,7 @@ export function registerEmailSendingTools(
         }
 
         // Step 7: Create email and submit in single batch
-        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate)] }));
+        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, quoted?.text)] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { reply: asEmailCreate(emailCreate) } }),

@@ -10,23 +10,11 @@ import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
 import { buildDraftBody } from './draft-body.js';
-import { buildQuote } from './quote.js';
+import { quoteOriginal, type OriginalWithBody } from './quote.js';
 import { draftFiles, promptFiles, uploadFiles, type DraftFileOptions, type LocalFile } from './files.js';
-import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders, type Original } from './reply.js';
-
-type Part = { partId: string | null; type: string };
-type OriginalWithBody = Original & { textBody?: Part[]; htmlBody?: Part[]; bodyValues?: Record<string, { value: string }> };
+import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 const fail = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] });
-
-/** The original's plain text and HTML, each only when the server has that part. */
-function bodies(o: OriginalWithBody): { text?: string; html?: string } {
-  const value = (parts: Part[] | undefined, type: string) => {
-    const part = parts?.find((p) => p.type === type);
-    return part ? o.bodyValues?.[part.partId ?? '']?.value : undefined;
-  };
-  return { text: value(o.textBody, 'text/plain'), html: value(o.htmlBody, 'text/html') };
-}
 
 export function registerReplyDraftTool(
   server: McpServer,
@@ -109,7 +97,7 @@ export function registerReplyDraftTool(
             htmlBody,
             signature: signatureContent,
             includeSignature: signature !== false,
-            quote: quote === false ? undefined : buildQuote({ ...original, ...bodies(original) }, { language, timeZone }),
+            quote: quote === false ? undefined : quoteOriginal(original, { language, timeZone }),
           }),
         };
         if (identity) emailCreate.from = [{ email: identity.email, name: identity.name }];

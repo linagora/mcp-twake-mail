@@ -873,6 +873,9 @@ describe('Email Sending Tools', () => {
               messageId: ['<msg1@example.com>'],
               subject: 'Original Subject',
               from: [{ name: 'Sender', email: 'sender@example.com' }],
+              textBody: [{ partId: '1', type: 'text/plain' }],
+              htmlBody: [{ partId: '2', type: 'text/html' }],
+              bodyValues: { 1: { value: 'Shall we?' }, 2: { value: '<html><body><p>Shall <i>we</i>?</p></body></html>' } },
             }],
           }, 'getOriginal'],
         ],
@@ -885,25 +888,27 @@ describe('Email Sending Tools', () => {
         ],
       };
 
-      (jmap.request as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(setupResponse)
-        .mockResolvedValueOnce(sendResponse);
-
-
+      const reply = async (args: Record<string, unknown>) => {
+        const request = jmap.request as ReturnType<typeof vi.fn>;
+        request.mockReset().mockResolvedValueOnce(setupResponse).mockResolvedValueOnce(sendResponse);
+        await registeredTools.get('reply_email')!.handler({ originalEmailId: 'original-email-1', body: 'This is my **reply**.', ...args });
+        const { htmlBody, bodyValues } = request.mock.calls[1][0].find((call: unknown[]) => call[0] === 'Email/set')[1].create.reply;
+        expect(htmlBody).toEqual([{ partId: 'html', type: 'text/html' }]);
+        return { text: bodyValues.text.value, html: bodyValues.html.value };
+      };
       registerEmailSendingTools(mockServer, jmap.client, mockLogger, { signatureContent: mockSignature });
-      const tool = registeredTools.get('reply_email')!;
 
-      await tool.handler({
-        originalEmailId: 'original-email-1',
-        body: 'This is my **reply**.',
+      // then the original, as a reply draft quotes it
+      const quoted = await reply({ quote: true });
+      expect(quoted.text).toBe('This is my **reply**.\n\n-- \nBest regards,\nJohn Doe\n\nSender <sender@example.com> wrote:\n> Shall we?');
+      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/p>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><p>Shall <i>we<\/i>\?<\/p><\/blockquote>/);
+      const own = await reply({ quote: true, htmlBody: '<p>Mine</p>' });
+      expect(own.text).toBe(quoted.text);
+      expect(own.html).toMatch(/<p>Mine<\/p>[\s\S]*John Doe[\s\S]*<blockquote/);
+      expect(await reply({ quote: false })).toEqual({
+        text: 'This is my **reply**.\n\n-- \nBest regards,\nJohn Doe',
+        html: expect.not.stringContaining('blockquote'),
       });
-
-      const sendCall = (jmap.request as ReturnType<typeof vi.fn>).mock.calls[1][0];
-      const emailSetCall = sendCall.find((call: unknown[]) => call[0] === 'Email/set');
-      const { htmlBody, bodyValues } = emailSetCall[1].create.reply;
-      expect(bodyValues.text.value).toBe('This is my **reply**.\n\n-- \nBest regards,\nJohn Doe');
-      expect(htmlBody).toEqual([{ partId: 'html', type: 'text/html' }]);
-      expect(bodyValues.html.value).toMatch(/This is my <strong>reply<\/strong>\.<\/p>[\s\S]*John Doe/);
     });
 
     it('uses defaultFrom in reply when from parameter not provided', async () => {
