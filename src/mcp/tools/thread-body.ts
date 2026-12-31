@@ -99,9 +99,9 @@ export function stripQuotes(text: string): string {
 
 /**
  * An element that holds quoted HTML: a blockquote, the quote Gmail writes (class gmail_quote) or the
- * one a reply drafted here writes (class quote, see quote.ts)
+ * one Twake Mail and a reply drafted here write (data-html-block, class before 7.2.0: see quote.ts)
  */
-const QUOTE_ELEMENT = /<(blockquote)\b[^>]*>|<(div)\b[^>]*\bclass\s*=\s*["'](?:[^"']*\s)?(?:gmail_quote|quote)(?:\s[^"']*)?["'][^>]*>/i;
+const QUOTE_ELEMENT = /<(blockquote)\b[^>]*>|<(div)\b[^>]*\b(?:class|data-html-block)\s*=\s*["'](?:[^"']*\s)?(?:gmail_quote|quote)(?:\s[^"']*)?["'][^>]*>/i;
 
 /**
  * Where the element that opens at start ends, the ones of its name nested in it counted and those in

@@ -12,7 +12,7 @@ import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
 import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
-import { markdownBody } from './markdown-body.js';
+import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 import { quoteOriginal } from './quote.js';
 import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
@@ -899,8 +899,8 @@ To: ${escapeHtml(originalToStr)}</p>
 ${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')}</p>`}
 </div>`;
 
-        let htmlBodyContent = htmlNote ? `<div>${htmlNote}</div><br/>` : (note ? `${markdownBody(note)}\n` : '');
-        htmlBodyContent += htmlForwardHeader;
+        const noteHtml = htmlNote ? `<div>${htmlNote}</div>` : markdownBody(note ?? '');
+        let htmlBodyContent = noteHtml ? `${noteHtml}\n${EMPTY_LINE}\n${htmlForwardHeader}` : htmlForwardHeader;
 
         // Step 5: Apply signature if configured
         if (signatureContent) {

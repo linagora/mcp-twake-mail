@@ -5,7 +5,7 @@
  * image is a link, a link leads to the web, a mailbox or a phone, and what Markdown takes away from ordinary text stays:
  * the stars of `5*3*2`, the first bar of `\\server\share`, a row of dashes under a line.
  */
-import { Marked, Tokenizer, type Tokens } from 'marked';
+import { Marked, Tokenizer, type Token, type Tokens } from 'marked';
 
 export function escapeHtml(s: string): string {
   return s
@@ -15,28 +15,44 @@ export function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-const BLOCK = 'margin:0 0 14px';
+/**
+ * An empty line of an e-mail. A line of its own, as the editor of Twake Mail drops the margins of the drafts it opens; and
+ * with a space, as it shows `<div><br></div>`, which it writes itself, as two lines.
+ */
+export const EMPTY_LINE = '<div>&nbsp;</div>';
+
+/** What has an empty line below, and above: a title goes with its text, and that editor makes room around a list. */
+const LINE_BELOW = new Set(['paragraph', 'list', 'blockquote', 'table', 'code', 'hr']);
+const LINE_ABOVE = new Set(['paragraph', 'heading', 'blockquote', 'table', 'code', 'hr']);
+
+/** The blocks of a text, `space` only where the e-mail has an empty line. */
+function apart(tokens: Token[]): Token[] {
+  const blocks = tokens.filter(({ type }) => type !== 'space');
+  return blocks.flatMap((block, i) =>
+    i > 0 && LINE_BELOW.has(blocks[i - 1].type) && LINE_ABOVE.has(block.type) ? [{ type: 'space', raw: '' }, block] : [block]
+  );
+}
+
 const LINE = '1px solid #cccccc';
 const MONOSPACE = 'font-family:Consolas,Menlo,monospace;font-size:13px';
 /** On each tag, as mail apps drop style sheets. No colour of text nor background: a dark theme changes one without the other. */
 const STYLES: Record<string, string> = {
-  p: BLOCK,
-  h1: 'margin:20px 0 10px;font-size:20px',
-  h2: 'margin:18px 0 8px;font-size:17px',
-  h3: 'margin:16px 0 8px;font-size:15px',
-  h4: 'margin:14px 0 6px;font-size:14px',
-  h5: 'margin:14px 0 6px;font-size:14px',
-  h6: 'margin:14px 0 6px;font-size:14px',
-  ul: `${BLOCK};padding-left:24px`,
-  ol: `${BLOCK};padding-left:24px`,
+  h1: 'margin:0 0 4px;font-size:20px',
+  h2: 'margin:0 0 4px;font-size:17px',
+  h3: 'margin:0 0 4px;font-size:15px',
+  h4: 'margin:0 0 4px;font-size:14px',
+  h5: 'margin:0 0 4px;font-size:14px',
+  h6: 'margin:0 0 4px;font-size:14px',
+  ul: 'margin:0;padding-left:24px',
+  ol: 'margin:0;padding-left:24px',
   li: 'margin:0 0 4px',
-  blockquote: `${BLOCK};padding-left:12px;border-left:3px solid #cccccc`,
-  table: `${BLOCK};border-collapse:collapse`,
+  blockquote: 'margin:0;padding-left:12px;border-left:3px solid #cccccc',
+  table: 'border-collapse:collapse',
   th: `padding:6px 10px;border:${LINE}`,
   td: `padding:6px 10px;border:${LINE}`,
-  pre: `${BLOCK};padding:10px;border:${LINE};white-space:pre-wrap;${MONOSPACE}`,
+  pre: `margin:0;padding:10px;border:${LINE};white-space:pre-wrap;${MONOSPACE}`,
   code: MONOSPACE,
-  hr: `margin:18px 0;border:0;border-top:${LINE}`,
+  hr: `margin:0;border:0;border-top:${LINE}`,
 };
 
 /** Whether a mark that stands between these two texts is inside a word or a number. */
@@ -79,6 +95,13 @@ const markdown = new Marked({
     del: (src) => (src.startsWith('~~') ? false : undefined),
   },
   renderer: {
+    space: () => `${EMPTY_LINE}\n`,
+    paragraph({ tokens }) {
+      return `<div>${this.parser.parseInline(tokens)}</div>\n`;
+    },
+    blockquote({ tokens }) {
+      return `<blockquote>\n${this.parser.parse(apart(tokens))}</blockquote>\n`;
+    },
     // as written: in `text`, marked has turned the entities into what they stand for, an unseen character for one
     text(token) {
       if ('tokens' in token && token.tokens) return this.parser.parseInline(token.tokens);
@@ -95,7 +118,7 @@ const markdown = new Marked({
     // a list keeps the numbers of the text: HTML would count again from the first
     listitem({ raw, tokens }) {
       const number = /^\s*(\d+)[.)]/.exec(raw)?.[1];
-      return `<li${number ? ` value="${Number(number)}"` : ''}>${this.parser.parse(tokens)}</li>\n`;
+      return `<li${number ? ` value="${Number(number)}"` : ''}>${this.parser.parse(apart(tokens))}</li>\n`;
     },
     checkbox: ({ checked }) => (checked ? '☑ ' : '☐ '),
     tablecell({ header, align, tokens }) {
@@ -107,6 +130,6 @@ const markdown = new Marked({
 
 /** The text of an e-mail as HTML. Every `<` of the text is escaped: the tags found here are the ones made above. */
 export function markdownBody(text: string): string {
-  const html = markdown.parse(text.trim(), { async: false });
+  const html = markdown.parser(apart(markdown.lexer(text.trim())));
   return html.replace(/<([a-z][a-z0-9]*)/g, (tag, name: string) => (STYLES[name] ? `${tag} style="${STYLES[name]}"` : tag)).trim();
 }

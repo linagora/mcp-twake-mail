@@ -678,7 +678,7 @@ describe('Email Sending Tools', () => {
       expect(bodyValues.text.value).toBe('Hello, World!\n\n-- \nBest regards,\nJohn Doe');
       // and an HTML version made from the text, signed too
       expect(htmlBody).toEqual([{ partId: 'html', type: 'text/html' }]);
-      expect(bodyValues.html.value).toMatch(/<p style="[^"]+">Hello, World!<\/p>[\s\S]*-- <br>\n<p>Best regards,<br\/>John Doe<\/p>/);
+      expect(bodyValues.html.value).toMatch(/<div>Hello, World!<\/div>\n<div>&nbsp;<\/div>\n[\s\S]*-- <\/span><br>\n<div>Best regards,<br\/>John Doe<\/div>/);
     });
 
     it('says that the text is Markdown and that the signature is added', () => {
@@ -722,7 +722,8 @@ describe('Email Sending Tools', () => {
       const sendCall = (jmap.request as ReturnType<typeof vi.fn>).mock.calls[1][0];
       const emailSetCall = sendCall.find((call: unknown[]) => call[0] === 'Email/set');
       expect(emailSetCall[1].create.email.bodyValues.html.value).toBe(
-        '<p>Hello, World!</p>\n<div class="signature" style="margin-top:14px;color:#555555">-- <br>\n<p>Best regards,<br/>John Doe</p></div>'
+        '<p>Hello, World!</p>\n<div>&nbsp;</div>\n<div data-html-block="signature" class="tmail-signature" style="clear:both;display:block">' +
+          '<span class="tmail_signature_prefix">-- </span><br>\n<div>Best regards,<br/>John Doe</div></div>'
       );
     });
 
@@ -901,7 +902,7 @@ describe('Email Sending Tools', () => {
       // then the original, as a reply draft quotes it
       const quoted = await reply({ quote: true });
       expect(quoted.text).toBe('This is my **reply**.\n\n-- \nBest regards,\nJohn Doe\n\nSender <sender@example.com> wrote:\n> Shall we?');
-      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/p>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><p>Shall <i>we<\/i>\?<\/p><\/blockquote>/);
+      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/div>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><p>Shall <i>we<\/i>\?<\/p><\/blockquote>/);
       const own = await reply({ quote: true, htmlBody: '<p>Mine</p>' });
       expect(own.text).toBe(quoted.text);
       expect(own.html).toMatch(/<p>Mine<\/p>[\s\S]*John Doe[\s\S]*<blockquote/);
@@ -1151,7 +1152,7 @@ describe('Email Sending Tools', () => {
       expect(textBodyValue.indexOf('FYI')).toBeLessThan(textBodyValue.indexOf('Forwarded message'));
       const htmlBodyValue = emailSetCall[1].create.forward.bodyValues.html.value;
       // in one font, the forwarded content included
-      expect(htmlBodyValue).toMatch(/^<div style="font-family:[^"]+">\n<p style="[^"]+">FYI - <strong>check<\/strong> this out!<\/p>\n<div [\s\S]*Forwarded message[\s\S]*Original body[\s\S]*<\/div>\n<\/div>$/);
+      expect(htmlBodyValue).toMatch(/^<div style="font-family:[^"]+">\n<div>FYI - <strong>check<\/strong> this out!<\/div>\n<div>&nbsp;<\/div>\n<div style=[\s\S]*Forwarded message[\s\S]*Original body[\s\S]*<\/div>\n<\/div>$/);
     });
 
     it('should not duplicate Fwd: prefix', async () => {
@@ -1474,7 +1475,7 @@ describe('Email Sending Tools', () => {
       const htmlBodyValue = emailSetCall[1].create.forward.bodyValues.html.value;
 
       expect(textBodyValue).toContain('-- \nBest regards,\nJohn Doe');
-      expect(htmlBodyValue).toContain('<p>Best regards,<br/>John Doe</p>');
+      expect(htmlBodyValue).toContain('<div>Best regards,<br/>John Doe</div>');
     });
   });
 });

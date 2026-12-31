@@ -1,38 +1,49 @@
 import { describe, it, expect } from 'vitest';
-import { markdownBody } from './markdown-body.js';
+import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 
 /** What the reader sees: the text of the HTML, without its tags. */
 const seen = (html: string) =>
   html
     .replace(/<br>/g, '\n')
     .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/&amp;/g, '&')
     .trim();
-/** The tags alone, to read the structure without the styles. */
-const bare = (html: string) => html.replace(/ style="[^"]*"/g, '').replace(/>\n+</g, '><').trim();
+/** The tags alone, to read the structure without the styles, an empty line as `|`. */
+const bare = (html: string) => html.replaceAll(EMPTY_LINE, '|').replace(/ style="[^"]*"/g, '').replace(/([>|])\n+/g, '$1').trim();
 
 describe('markdownBody', () => {
   it('formats what an assistant writes in an e-mail', () => {
     expect(bare(markdownBody('Bonjour,\n\nLe **budget** est *validé* :\n- 3 000 € ;\n- voir [le devis](https://example.com/devis?a=1&b=2).\n\nMerci,\nAlice'))).toBe(
-      '<p>Bonjour,</p><p>Le <strong>budget</strong> est <em>validé</em> :</p>' +
+      '<div>Bonjour,</div>|<div>Le <strong>budget</strong> est <em>validé</em> :</div>' +
         '<ul><li>3 000 € ;</li><li>voir <a href="https://example.com/devis?a=1&amp;b=2">le devis</a>.</li></ul>' +
-        '<p>Merci,<br>Alice</p>'
+        '|<div>Merci,<br>Alice</div>'
     );
     expect(bare(markdownBody('## Suite\n> cité\n\n---\n`npm ci`\n```sh\nls <dossier>\n```'))).toBe(
-      '<h2>Suite</h2><blockquote><p>cité</p></blockquote><hr><p><code>npm ci</code></p><pre><code>ls &lt;dossier&gt;</code></pre>'
+      '<h2>Suite</h2><blockquote><div>cité</div></blockquote>|<hr>|<div><code>npm ci</code></div>|<pre><code>ls &lt;dossier&gt;</code></pre>'
     );
     expect(bare(markdownBody('| Poste | Prix |\n|---|--:|\n| Audit | 10 |'))).toBe(
       '<table><thead><tr><th align="left">Poste</th><th align="right">Prix</th></tr></thead><tbody><tr><td align="left">Audit</td><td align="right">10</td></tr></tbody></table>'
     );
   });
 
+  // The editor of Twake Mail gives paragraphs no margin, shows `<div><br></div>` as two lines, and makes room around a list
+  it('sets its blocks apart with one empty line, none under a title nor above a list', () => {
+    expect(EMPTY_LINE).toBe('<div>&nbsp;</div>');
+    expect(bare(markdownBody('a\n\n\n\nb'))).toBe('<div>a</div>|<div>b</div>');
+    expect(bare(markdownBody('# T\n\na :\n\n- b\n- c\n\nd\n\n## U\n\ne'))).toBe('<h1>T</h1><div>a :</div><ul><li>b</li><li>c</li></ul>|<div>d</div>|<h2>U</h2><div>e</div>');
+    expect(bare(markdownBody('| a |\n|---|\n\n> b\n>\n> c'))).toMatch(/<\/table>\|<blockquote><div>b<\/div>\|<div>c<\/div><\/blockquote>$/);
+    expect(bare(markdownBody('- a\n\n- b\n\n  c'))).toBe('<ul><li><div>a</div></li><li><div>b</div>|<div>c</div></li></ul>');
+    expect(markdownBody('a\n\n- b\n\nc')).not.toMatch(/<p\b|margin:(?!0)/);
+  });
+
   it('carries its styles on each tag, as mail apps drop the others, and no colour that a dark theme would make unreadable', () => {
     const html = markdownBody('# T\n\nx\n\n- a\n\n1. b\n\n> c\n\n| d |\n|---|\n| e |\n\n```\nf\n```\n\n---');
-    for (const tag of ['h1', 'p', 'ul', 'ol', 'li', 'blockquote', 'table', 'th', 'td', 'pre', 'hr']) expect(html, tag).toMatch(new RegExp(`<${tag} style="[^"]+"`));
+    for (const tag of ['h1', 'ul', 'ol', 'li', 'blockquote', 'table', 'th', 'td', 'pre', 'hr']) expect(html, tag).toMatch(new RegExp(`<${tag} style="[^"]+"`));
     expect(html).not.toMatch(/[^-]color:|background/);
   });
 
@@ -63,19 +74,19 @@ describe('markdownBody', () => {
 
   it('loads nothing when the e-mail is read, and links only to what a reader can check', () => {
     expect(bare(markdownBody('![logo](https://example.com/x.png) ![](https://example.com/y.png)'))).toBe(
-      '<p><a href="https://example.com/x.png">logo</a> <a href="https://example.com/y.png">https://example.com/y.png</a></p>'
+      '<div><a href="https://example.com/x.png">logo</a> <a href="https://example.com/y.png">https://example.com/y.png</a></div>'
     );
     expect(bare(markdownBody('[a](mailto:bob@example.com) [b](tel:+33123456789) www.example.com <https://example.com/c>'))).toBe(
-      '<p><a href="mailto:bob@example.com">a</a> <a href="tel:+33123456789">b</a> <a href="http://www.example.com/">www.example.com</a> <a href="https://example.com/c">https://example.com/c</a></p>'
+      '<div><a href="mailto:bob@example.com">a</a> <a href="tel:+33123456789">b</a> <a href="http://www.example.com/">www.example.com</a> <a href="https://example.com/c">https://example.com/c</a></div>'
     );
     for (const address of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', '/relative', 'vbscript:x']) {
-      expect(bare(markdownBody(`[ici](${address})`)), address).toBe(`<p>ici (${address})</p>`);
+      expect(bare(markdownBody(`[ici](${address})`)), address).toBe(`<div>ici (${address})</div>`);
     }
     expect(markdownBody('[x](https://example.com/"onmouseover="alert(1))')).not.toMatch(/"onmouseover="/);
   });
 
   it('undoes the escapes an assistant writes for Markdown', () => {
-    expect(bare(markdownBody('\\*littéral\\*, \\[x\\], \\`y\\`\n\\# pas un titre'))).toBe('<p>*littéral*, [x], `y`<br># pas un titre</p>');
+    expect(bare(markdownBody('\\*littéral\\*, \\[x\\], \\`y\\`\n\\# pas un titre'))).toBe('<div>*littéral*, [x], `y`<br># pas un titre</div>');
   });
 
   it('is empty for an empty text', () => {
