@@ -11,7 +11,7 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { buildDraftBody } from './draft-body.js';
-import { defaultFirst, identitiesOrNone, inOrder } from './identities.js';
+import { defaultFirst, identitiesOrNone, inOrder, signatureOf } from './identities.js';
 import { labelChange, labelInputs } from './labels.js';
 import { findQuote } from './quote.js';
 import { approverFor } from '../approval.js';
@@ -762,7 +762,9 @@ export function registerEmailOperationTools(
         }
 
         // Asked separately (needs submission capability): without an identity, the draft has no from field
-        const identity = (await identitiesOrNone(jmapClient, logger)).at(0);
+        const identities = await identitiesOrNone(jmapClient, logger);
+        const identity = identities.at(0);
+        const signed = signatureContent ?? signatureOf(identities);
         if (!getResult.ok) {
           logger.error({ error: getResult.error }, 'JMAP error getting mailboxes');
           return {
@@ -802,7 +804,7 @@ export function registerEmailOperationTools(
           ...buildDraftBody({
             body,
             htmlBody,
-            signature: signatureContent,
+            signature: signed,
             includeSignature: signature !== false,
           }),
         };
@@ -836,7 +838,7 @@ export function registerEmailOperationTools(
         const refused = await approverFor(server).gate('create_draft', async () => ({
           action: 'create_draft',
           details: [
-            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate),
+            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed?.text }),
             ['in_reply_to', original ? describeOriginal(original) : inReplyTo],
           ],
         }));
@@ -985,6 +987,14 @@ export function registerEmailOperationTools(
         if (draft.keywords?.$draft !== true) {
           return { isError: true, content: [{ type: 'text' as const, text: 'This e-mail is not a draft: only drafts can be updated.' }] };
         }
+        const values = (draft.bodyValues ?? {}) as Record<string, { value: string }>;
+        const partOf = (parts: EmailBodyPart[] | undefined, type: string) => {
+          const p = parts?.find((x) => x.type === type);
+          return p?.partId ? values[p.partId]?.value : undefined;
+        };
+        const oldText = partOf(draft.textBody, 'text/plain');
+        const hasSignature = oldText === undefined || /\n-- \n/.test(oldText.replace(/\r\n/g, '\n'));
+        const signature = hasSignature ? (signatureContent ?? signatureOf(await identitiesOrNone(jmapClient, logger), draft.from?.[0]?.email)) : undefined;
 
         const part = (p: EmailBodyPart) => ({ partId: p.partId, type: p.type });
         const replacement: DraftCreate = {
@@ -1006,26 +1016,10 @@ export function registerEmailOperationTools(
         }
         if (body !== undefined) {
           // Keep what the new body does not replace: the quote of a reply draft, and no signature if it had none
-          const values = (draft.bodyValues ?? {}) as Record<string, { value: string }>;
-          const partOf = (parts: EmailBodyPart[] | undefined, type: string) => {
-            const p = parts?.find((x) => x.type === type);
-            return p?.partId ? values[p.partId]?.value : undefined;
-          };
-          const oldText = partOf(draft.textBody, 'text/plain');
-          const oldHtml = partOf(draft.htmlBody, 'text/html');
-          Object.assign(
-            replacement,
-            buildDraftBody({
-              body,
-              signature: signatureContent,
-              includeSignature: oldText === undefined || /\n-- \n/.test(oldText.replace(/\r\n/g, '\n')),
-              quote: findQuote(oldText, oldHtml),
-            })
-          );
+          Object.assign(replacement, buildDraftBody({ body, signature, quote: findQuote(oldText, partOf(draft.htmlBody, 'text/html')) }));
         } else {
-          const values = draft.bodyValues as Record<string, { value: string }> | undefined;
           const parts = [...(draft.textBody ?? []), ...(draft.htmlBody ?? [])] as { partId?: string }[];
-          replacement.bodyValues = Object.fromEntries(parts.filter((p) => p.partId && values?.[p.partId]).map((p) => [p.partId, { value: values![p.partId!].value }]));
+          replacement.bodyValues = Object.fromEntries(parts.filter((p) => p.partId && values[p.partId]).map((p) => [p.partId, { value: values[p.partId!].value }]));
           if (draft.textBody?.length) replacement.textBody = draft.textBody.map(part);
           if (draft.htmlBody?.length) replacement.htmlBody = draft.htmlBody.map(part);
         }
@@ -1045,7 +1039,7 @@ export function registerEmailOperationTools(
           details: [
             ['draft', await approverFor(server).emails(jmapClient, [draftId])],
             ['changes', changed.join(', ')],
-            ...approverFor(server).message({ ...replacement, attachments: [...remaining.map((a) => ({ name: a.name, size: a.size })), ...promptFiles(files)] }),
+            ...approverFor(server).message({ ...replacement, attachments: [...remaining.map((a) => ({ name: a.name, size: a.size })), ...promptFiles(files)] }, { signature: signature?.text }),
           ],
         }));
         if (refused) return refused;
@@ -1136,7 +1130,11 @@ export function registerEmailOperationTools(
     },
     async ({ draftId }) => {
       logger.debug({ draftId }, 'send_draft called');
-      const refused = await approverFor(server).gate('send_draft', async () => ({ action: 'send_draft', details: await approverFor(server).stored(jmapClient, draftId) }));
+      const refused = await approverFor(server).gate('send_draft', async () => {
+        const identities = signatureContent ? [] : await identitiesOrNone(jmapClient, logger);
+        const signature = (sender?: string) => (signatureContent ?? signatureOf(identities, sender))?.text;
+        return { action: 'send_draft', details: await approverFor(server).stored(jmapClient, draftId, signature) };
+      });
       if (refused) return refused;
 
       try {

@@ -91,7 +91,7 @@ describe('loadSignature', () => {
     expect(result).toBeUndefined();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       { error, path: '/nonexistent/signature.md' },
-      'Failed to load signature file - emails will be sent without signature'
+      'Failed to load signature file - emails will take the signature set in Twake Mail, if any'
     );
     expect(readFile).not.toHaveBeenCalled();
   });
@@ -105,7 +105,7 @@ describe('loadSignature', () => {
     expect(result).toBeUndefined();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       { error, path: '/restricted/signature.md' },
-      'Failed to load signature file - emails will be sent without signature'
+      'Failed to load signature file - emails will take the signature set in Twake Mail, if any'
     );
     expect(readFile).not.toHaveBeenCalled();
   });
@@ -120,7 +120,7 @@ describe('loadSignature', () => {
     expect(result).toBeUndefined();
     expect(mockLogger.warn).toHaveBeenCalledWith(
       { error, path: '/path/to/signature.md' },
-      'Failed to load signature file - emails will be sent without signature'
+      'Failed to load signature file - emails will take the signature set in Twake Mail, if any'
     );
   });
 });

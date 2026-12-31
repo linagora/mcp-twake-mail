@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Added
+- Without a signature file, drafts and sent e-mails carry the signature set in Twake Mail for the address that sends, where they had none. It is read for each e-mail: a change there goes in the next one. A `--` line of its own at the start, and the closing words above it, are left out, as the e-mail has both. `JMAP_SIGNATURE_PATH` still takes its place.
+
 ### Fixed
 - E-mails leave from the default identity of Twake Mail. The server gives the identities in no order, and the first one was taken: an account with several addresses, or a team mailbox, could write from another one. `JMAP_DEFAULT_FROM` still chooses the address of the e-mails sent.
 
