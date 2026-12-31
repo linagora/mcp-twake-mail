@@ -44,8 +44,8 @@ export function registerReplyDraftTool(
         'the configured signature, then the quoted original ("On …, X wrote:"). Use this rather than create_draft to answer an e-mail.',
       inputSchema: {
         originalEmailId: z.string().describe('ID of the e-mail to answer'),
-        body: z.string().optional().describe('Plain text of the reply, without signature or quote'),
-        htmlBody: z.string().optional().describe('HTML fragment of the reply, without signature or quote'),
+        body: z.string().optional().describe('Text of the reply, in Markdown, without signature or quote: the draft is formatted (HTML)'),
+        htmlBody: z.string().optional().describe('HTML fragment of the reply, to replace the one made from body, without signature or quote'),
         replyAll: z.boolean().default(false).describe('Also answer the original To and Cc (never yourself)'),
         quote: z.boolean().default(true).describe('Quote the original below the signature (default true)'),
         signature: z.boolean().default(true).describe('Append the configured signature (default true)'),

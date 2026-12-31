@@ -4,6 +4,15 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Added
+- E-mails leave formatted: `body` is read as Markdown for their HTML version (bold, italics, lists, tables, links, quotes, code), with the styles in the tags, where mail apps keep them. This goes for `send_email`, `reply_email`, `create_draft`, `reply_draft`, `update_draft` and the note of `forward_email`. The text version stays `body` as written. A text that is not Markdown loses nothing: line breaks, `5*3*2`, `\\server\share`, a line of dashes and HTML tags show as typed, an image becomes a link, and only `http`, `https`, `mailto` and `tel` links can be clicked.
+
+### Changed
+- `send_email` and `reply_email` send an HTML version with the text when `htmlBody` is not given: they sent the text alone.
+- An e-mail made from `body` has one font, its signature and the quoted original included: without any, some mail apps took one with serifs. The original keeps the fonts it has.
+- One empty line comes before the signature in the HTML version, where there were two or three.
+- `send_email` and `reply_email` say that the signature is added, as `create_draft` does, so that a model does not sign too.
+
 ## [7.0.0] - 2026-12-18
 
 ### Changed

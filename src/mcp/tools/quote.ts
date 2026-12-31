@@ -52,6 +52,6 @@ export function buildQuote(o: QuoteSource, opts: { language: 'en' | 'fr'; timeZo
  */
 export function findQuote(text: string | undefined, html: string | undefined): { text: string; html: string } | undefined {
   const t = /(?:^|\n\n)([^\n]*\n>[^\n]*(?:\n>[^\n]*)*)\s*$/.exec(text?.replace(/\r\n/g, '\n') ?? '');
-  const h = /<div class="quote">[\s\S]*<\/div>(?=\s*<\/body>)/.exec(html ?? '');
+  const h = /<div class="quote"[^>]*>[\s\S]*<\/div>(?=\s*<\/body>)/.exec(html ?? '');
   return t && h ? { text: t[1], html: h[0] } : undefined;
 }
