@@ -13,7 +13,7 @@ import type { SignatureContent } from '../../signature/index.js';
 import { buildDraftBody } from './draft-body.js';
 import { findQuote } from './quote.js';
 import { approverFor } from '../approval.js';
-import { describeOriginal, ORIGINAL_PROPERTIES, threadingHeaders, type Original } from './reply.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, threadingHeaders, type Original } from './reply.js';
 import { draftFiles, promptFiles, uploadFiles, type DraftFileOptions, type LocalFile } from './files.js';
 
 /**
@@ -691,7 +691,7 @@ export function registerEmailOperationTools(
       description:
         'Create a new draft email in the Drafts mailbox for later editing or sending. ' +
         'Write body in Markdown: the draft is formatted (HTML), with this same text for the mail apps that show plain text. ' +
-        'The configured signature is appended automatically (set signature=false to omit it): do not add it yourself.',
+        'The configured signature is appended automatically: do not add it yourself.',
       inputSchema: {
         to: z.array(z.string().email()).optional().describe('Recipient email addresses'),
         cc: z.array(z.string().email()).optional().describe('CC email addresses'),
@@ -699,7 +699,7 @@ export function registerEmailOperationTools(
         subject: z.string().optional().describe('Email subject'),
         body: z.string().optional().describe('Text of the email, in Markdown (without signature)'),
         htmlBody: z.string().optional().describe('HTML fragment, to replace the one made from body (without signature, no <html>/<body> wrapper)'),
-        signature: z.boolean().optional().describe('Append the configured signature (default true)'),
+        signature: z.boolean().optional().describe('Append the configured signature (default true); false only when the user asks for an e-mail without it'),
         inReplyTo: z.string().optional().describe('Message-ID of the email being replied to (with or without angle brackets)'),
         replyToEmailId: z
           .string()
@@ -764,7 +764,7 @@ export function registerEmailOperationTools(
           if (!original) {
             return {
               isError: true,
-              content: [{ type: 'text' as const, text: `Original email not found: ${replyToEmailId}` }],
+              content: [{ type: 'text' as const, text: originalNotFound(replyToEmailId) }],
             };
           }
         }

@@ -12,9 +12,9 @@ import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
 import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
-import { markdownBody } from './markdown-body.js';
+import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 import { quoteOriginal } from './quote.js';
-import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 /**
  * Annotations for send operations (not idempotent - each call sends a new email).
@@ -385,7 +385,7 @@ export function registerEmailSendingTools(
           .boolean()
           .default(false)
           .describe('If true, reply to all original recipients'),
-        quote: z.boolean().default(true).describe('Quote the original below the signature (default true)'),
+        quote: z.boolean().default(true).describe('Quote the original below the signature (default true); false only when the user asks for a reply without it'),
         from: z.string().email().optional().describe('Sender email address (uses default if not specified)'),
       },
       annotations: EMAIL_SEND_ANNOTATIONS,
@@ -499,7 +499,7 @@ export function registerEmailSendingTools(
             content: [
               {
                 type: 'text' as const,
-                text: `Original email not found: ${originalEmailId}`,
+                text: originalNotFound(originalEmailId),
               },
             ],
           };
@@ -842,7 +842,7 @@ export function registerEmailSendingTools(
             content: [
               {
                 type: 'text' as const,
-                text: `Original email not found: ${originalEmailId}`,
+                text: originalNotFound(originalEmailId),
               },
             ],
           };
@@ -899,8 +899,8 @@ To: ${escapeHtml(originalToStr)}</p>
 ${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')}</p>`}
 </div>`;
 
-        let htmlBodyContent = htmlNote ? `<div>${htmlNote}</div><br/>` : (note ? `${markdownBody(note)}\n` : '');
-        htmlBodyContent += htmlForwardHeader;
+        const noteHtml = htmlNote ? `<div>${htmlNote}</div>` : markdownBody(note ?? '');
+        let htmlBodyContent = noteHtml ? `${noteHtml}\n${EMPTY_LINE}\n${htmlForwardHeader}` : htmlForwardHeader;
 
         // Step 5: Apply signature if configured
         if (signatureContent) {

@@ -4,6 +4,16 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Changed
+- The signature and the quoted original are written in the blocks Twake Mail makes for its own: in a draft opened there, the signature folds, and changes with the sending identity. A signature or a quote that the original held stays plain content of the quote. The signature is no longer grey.
+- `create_draft`, `reply_draft` and `reply_email` ask for `signature: false` or `quote: false` only when the user wants none: a model took "do not write the signature, it is added" for a request to leave it out.
+- An answer to an e-mail that no longer exists says that it may have been deleted, and to tell the user: a model wrote a new e-mail instead, without a word about it.
+
+### Fixed
+- Drafts keep their empty lines when Twake Mail opens them. Paragraphs were set apart by margins, which its editor drops: they came stuck together, and were sent so. The empty lines of a quoted original no longer show as two there.
+- `update_draft` keeps the quote of a reply draft that was opened and saved in Twake Mail.
+- `get_thread_emails` removes the quote Twake Mail writes with its attribution line, in an HTML body without a text part.
+
 ## [7.1.0] - 2026-12-31
 
 ### Added

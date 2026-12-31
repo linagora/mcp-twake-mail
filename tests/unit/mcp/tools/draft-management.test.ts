@@ -526,7 +526,7 @@ describe('Draft Management Tools', () => {
       const result = await registeredTools.get('create_draft')!.handler({ body: 'OK', replyToEmailId: 'e1' });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('Original email not found: e1');
+      expect(result.content[0].text).toMatch(/^Original email not found: e1\. .*tell the user/);
       expect(setCall()).toBeUndefined();
     });
 

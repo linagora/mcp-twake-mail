@@ -123,8 +123,14 @@ describe('reply_draft', () => {
     const r = await tool().handler({ originalEmailId: 'e1', body: 'Validé.' });
 
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain('Original email not found: e1');
+    // else an assistant writes a new e-mail instead, without saying so
+    expect(r.content[0].text).toMatch(/^Original email not found: e1\. .*tell the user/);
     expect(setCalls()).toEqual([]);
+  });
+
+  it('asks for the signature and the quote unless the user wants none', () => {
+    const { signature, quote } = tool().config.inputSchema as Record<string, { description: string }>;
+    for (const { description } of [signature, quote]) expect(description).toMatch(/\(default true\); false only when the user asks/);
   });
 
   it('quotes an original that has only an HTML body', async () => {

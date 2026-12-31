@@ -88,13 +88,17 @@ describe('stripHtmlQuotes', () => {
     expect(stripHtmlQuotes(html)).toBe(`<p>Yes.</p>${MARKER}<p>Bob</p>`);
   });
 
-  it('removes the quote Gmail writes and the one a reply drafted here writes, their attribution with them', () => {
+  it('removes the quote Gmail writes, and the one Twake Mail and a reply drafted here write, their attribution with them', () => {
     const gmail =
       '<div dir="ltr">Yes.</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Mon, Nov 9, 2026 Alice wrote:<br></div><blockquote class="gmail_quote"><div>Thursday?</div></blockquote></div>';
     expect(stripHtmlQuotes(gmail)).toBe(`<div dir="ltr">Yes.</div><br>${MARKER}`);
 
-    const drafted = '<p>Oui.</p><div class="quote"><p>Le 09/11/2026 à 10:00, Alice a écrit :</p><blockquote type="cite"><p>Jeudi ?</p></blockquote></div><p>Bob</p>';
-    expect(stripHtmlQuotes(drafted)).toBe(`<p>Oui.</p>${MARKER}<p>Bob</p>`);
+    const twakeMail =
+      '<div>Oui.</div><div data-html-block="quote"><cite style="display: block;">Le 9 nov. 2026 à 10:00, Alice a écrit :</cite><blockquote><div>Jeudi ?</div></blockquote></div><div>Bob</div>';
+    expect(stripHtmlQuotes(twakeMail)).toBe(`<div>Oui.</div>${MARKER}<div>Bob</div>`);
+
+    const beforeVersion72 = '<p>Oui.</p><div class="quote"><p>Le 09/11/2026 à 10:00, Alice a écrit :</p><blockquote type="cite"><p>Jeudi ?</p></blockquote></div><p>Bob</p>';
+    expect(stripHtmlQuotes(beforeVersion72)).toBe(`<p>Oui.</p>${MARKER}<p>Bob</p>`);
   });
 
   it('reads no tag in an HTML comment', () => {

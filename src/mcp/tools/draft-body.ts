@@ -3,7 +3,7 @@
  * for the e-mails sent without htmlBody, with the configured signature appended to both parts.
  */
 import type { SignatureContent } from '../../signature/index.js';
-import { escapeHtml, markdownBody } from './markdown-body.js';
+import { EMPTY_LINE, escapeHtml, markdownBody } from './markdown-body.js';
 
 export { escapeHtml };
 
@@ -26,9 +26,14 @@ export interface DraftBody {
 const FONT = 'font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5';
 export const inPlainFont = (html: string): string => `<div style="${FONT}">\n${html}\n</div>`;
 
-/** HTML with the signature below, one empty line away: a margin joins the one of a last paragraph, where a <br> adds to it. */
+/** The paragraphs of a signature as lines, as the ones of the text; not when one has a style of its own. */
+const asLines = (html: string): string =>
+  /<p\s/i.test(html) ? html : html.trim().replace(/<\/p>\s*<p>/gi, `</div>\n${EMPTY_LINE}\n<div>`).replace(/<(\/?)p>/gi, '<$1div>');
+
+/** HTML with the signature one empty line below, in the block Twake Mail makes for its own, by which its editors know it. */
 export const signedHtml = (html: string, signature: string): string =>
-  `${html}\n<div class="signature" style="margin-top:14px;color:#555555">-- <br>\n${signature}</div>`;
+  `${html}\n${EMPTY_LINE}\n<div data-html-block="signature" class="tmail-signature" style="clear:both;display:block">` +
+  `<span class="tmail_signature_prefix">-- </span><br>\n${asLines(signature)}</div>`;
 
 /** The plain text of an original to simple HTML: blank lines split paragraphs, single newlines become <br>. */
 export function textToHtml(text: string): string {
@@ -36,8 +41,8 @@ export function textToHtml(text: string): string {
   if (!normalized) return '';
   return normalized
     .split(/\n{2,}/)
-    .map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br>\n')}</p>`)
-    .join('\n');
+    .map((para) => `<div>${escapeHtml(para).replace(/\n/g, '<br>\n')}</div>`)
+    .join(`\n${EMPTY_LINE}\n`);
 }
 
 /** Rough HTML to text, used only when the caller gives htmlBody without body. */
@@ -78,7 +83,8 @@ export function buildDraftBody({
   if (quote) {
     text = `${text}\n\n${quote.text}`;
     // the original keeps the fonts it has
-    html = `${html}\n<br>\n${ours ? quote.html.replace('<div class="quote">', `<div class="quote" style="${FONT}">`) : quote.html}`;
+    const quoted = ours ? quote.html.replace(/^(<div [\w-]+="quote")>/, `$1 style="${FONT}">`) : quote.html;
+    html = `${html}\n${EMPTY_LINE}\n${quoted}`;
   }
 
   return {
