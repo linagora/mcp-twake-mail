@@ -128,6 +128,11 @@ describe('reply_draft', () => {
     expect(setCalls()).toEqual([]);
   });
 
+  it('asks for the signature and the quote unless the user wants none', () => {
+    const { signature, quote } = tool().config.inputSchema as Record<string, { description: string }>;
+    for (const { description } of [signature, quote]) expect(description).toMatch(/\(default true\); false only when the user asks/);
+  });
+
   it('quotes an original that has only an HTML body', async () => {
     jmapAnswering({ ...ORIGINAL, textBody: [{ partId: '2', type: 'text/html' }] });
 

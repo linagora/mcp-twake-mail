@@ -385,7 +385,7 @@ export function registerEmailSendingTools(
           .boolean()
           .default(false)
           .describe('If true, reply to all original recipients'),
-        quote: z.boolean().default(true).describe('Quote the original below the signature (default true)'),
+        quote: z.boolean().default(true).describe('Quote the original below the signature (default true); false only when the user asks for a reply without it'),
         from: z.string().email().optional().describe('Sender email address (uses default if not specified)'),
       },
       annotations: EMAIL_SEND_ANNOTATIONS,

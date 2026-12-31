@@ -6,6 +6,7 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ### Changed
 - The signature and the quoted original are written in the blocks Twake Mail makes for its own: in a draft opened there, the signature folds, and changes with the sending identity. A signature or a quote that the original held stays plain content of the quote. The signature is no longer grey.
+- `create_draft`, `reply_draft` and `reply_email` ask for `signature: false` or `quote: false` only when the user wants none: a model took "do not write the signature, it is added" for a request to leave it out.
 - An answer to an e-mail that no longer exists says that it may have been deleted, and to tell the user: a model wrote a new e-mail instead, without a word about it.
 
 ### Fixed

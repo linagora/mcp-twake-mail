@@ -35,8 +35,8 @@ export function registerReplyDraftTool(
         body: z.string().optional().describe('Text of the reply, in Markdown, without signature or quote: the draft is formatted (HTML)'),
         htmlBody: z.string().optional().describe('HTML fragment of the reply, to replace the one made from body, without signature or quote'),
         replyAll: z.boolean().default(false).describe('Also answer the original To and Cc (never yourself)'),
-        quote: z.boolean().default(true).describe('Quote the original below the signature (default true)'),
-        signature: z.boolean().default(true).describe('Append the configured signature (default true)'),
+        quote: z.boolean().default(true).describe('Quote the original below the signature (default true); false only when the user asks for a reply without it'),
+        signature: z.boolean().default(true).describe('Append the configured signature (default true); false only when the user asks for an e-mail without it'),
         attachments: z
           .array(z.string().min(1))
           .max(20)
