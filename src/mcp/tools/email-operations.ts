@@ -11,6 +11,7 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { buildDraftBody } from './draft-body.js';
+import { labelChange, labelInputs } from './labels.js';
 import { findQuote } from './quote.js';
 import { approverFor } from '../approval.js';
 import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, threadingHeaders, type Original } from './reply.js';
@@ -513,33 +514,28 @@ export function registerEmailOperationTools(
     }
   );
 
-  // add_label - add a mailbox to an email without removing existing ones (EMAIL-09)
+  // add_label - add a label, or a mailbox, to an email without removing existing ones (EMAIL-09)
   server.registerTool(
     'add_label',
     {
       title: 'Add Label to Email',
-      description: 'Add a label (mailbox) to an email without removing existing labels.',
+      description: 'Add a label to an email, by its name: the email stays in its folder, with its other labels.',
       inputSchema: {
         emailId: z.string().describe('The unique identifier of the email'),
-        mailboxId: z.string().describe('The ID of the mailbox (label) to add'),
+        ...labelInputs('the ID of a folder to add the email to'),
       },
       annotations: EMAIL_WRITE_ANNOTATIONS,
     },
-    async ({ emailId, mailboxId }) => {
-      logger.debug({ emailId, mailboxId }, 'add_label called');
-      const refused = await approverFor(server).gate('add_label', async () => ({ action: 'add_label', details: [['email', await approverFor(server).emails(jmapClient, [emailId])], ['label', await approverFor(server).mailbox(jmapClient, mailboxId)]] }));
+    async ({ emailId, label, mailboxId }) => {
+      logger.debug({ emailId, label, mailboxId }, 'add_label called');
+      const change = await labelChange(server, jmapClient, { label, mailboxId }, true);
+      if ('isError' in change) return change;
+      const refused = await approverFor(server).gate('add_label', async () => ({ action: 'add_label', details: [['email', await approverFor(server).emails(jmapClient, [emailId])], ['label', await change.shown()]] }));
       if (refused) return refused;
 
       try {
         const accountId = jmapClient.getPrimaryAccountId();
-        const [result] = await jmapClient.requestSettled((b) => [b.call('Email/set', {
-              accountId,
-              update: {
-                [emailId]: {
-                  [`mailboxIds/${mailboxId}`]: true,
-                },
-              },
-            })]);
+        const [result] = await jmapClient.requestSettled((b) => [b.call('Email/set', { accountId, update: { [emailId]: change.patch } })]);
         if (!result.ok) {
           logger.error({ error: result.error, emailId }, 'JMAP error in add_label');
           return {
@@ -568,12 +564,12 @@ export function registerEmailOperationTools(
           };
         }
 
-        logger.debug({ emailId, mailboxId }, 'add_label success');
+        logger.debug({ emailId, label, mailboxId }, 'add_label success');
         return {
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify({ success: true, emailId, addedMailboxId: mailboxId }),
+              text: JSON.stringify({ success: true, emailId, addedLabel: change.label, addedMailboxId: mailboxId }),
             },
           ],
         };
@@ -592,33 +588,28 @@ export function registerEmailOperationTools(
     }
   );
 
-  // remove_label - remove a mailbox from an email (EMAIL-10)
+  // remove_label - remove a label, or a mailbox, from an email (EMAIL-10)
   server.registerTool(
     'remove_label',
     {
       title: 'Remove Label from Email',
-      description: 'Remove a label (mailbox) from an email. Email must belong to at least one mailbox.',
+      description: 'Remove a label from an email, by its name: the email stays in its folder, with its other labels.',
       inputSchema: {
         emailId: z.string().describe('The unique identifier of the email'),
-        mailboxId: z.string().describe('The ID of the mailbox (label) to remove'),
+        ...labelInputs('the ID of a folder to take the email out of; the email must stay in one at least'),
       },
       annotations: EMAIL_WRITE_ANNOTATIONS,
     },
-    async ({ emailId, mailboxId }) => {
-      logger.debug({ emailId, mailboxId }, 'remove_label called');
-      const refused = await approverFor(server).gate('remove_label', async () => ({ action: 'remove_label', details: [['email', await approverFor(server).emails(jmapClient, [emailId])], ['label', await approverFor(server).mailbox(jmapClient, mailboxId)]] }));
+    async ({ emailId, label, mailboxId }) => {
+      logger.debug({ emailId, label, mailboxId }, 'remove_label called');
+      const change = await labelChange(server, jmapClient, { label, mailboxId }, false);
+      if ('isError' in change) return change;
+      const refused = await approverFor(server).gate('remove_label', async () => ({ action: 'remove_label', details: [['email', await approverFor(server).emails(jmapClient, [emailId])], ['label', await change.shown()]] }));
       if (refused) return refused;
 
       try {
         const accountId = jmapClient.getPrimaryAccountId();
-        const [result] = await jmapClient.requestSettled((b) => [b.call('Email/set', {
-              accountId,
-              update: {
-                [emailId]: {
-                  [`mailboxIds/${mailboxId}`]: null,
-                },
-              },
-            })]);
+        const [result] = await jmapClient.requestSettled((b) => [b.call('Email/set', { accountId, update: { [emailId]: change.patch } })]);
         if (!result.ok) {
           logger.error({ error: result.error, emailId }, 'JMAP error in remove_label');
           return {
@@ -637,7 +628,7 @@ export function registerEmailOperationTools(
           const error = setResponse.notUpdated[emailId];
           logger.error({ error, emailId }, 'Email/set notUpdated in remove_label');
           // Handle the case where email only has one mailbox
-          if (error.type === 'invalidProperties') {
+          if (mailboxId && error.type === 'invalidProperties') {
             return {
               isError: true,
               content: [
@@ -659,12 +650,12 @@ export function registerEmailOperationTools(
           };
         }
 
-        logger.debug({ emailId, mailboxId }, 'remove_label success');
+        logger.debug({ emailId, label, mailboxId }, 'remove_label success');
         return {
           content: [
             {
               type: 'text' as const,
-              text: JSON.stringify({ success: true, emailId, removedMailboxId: mailboxId }),
+              text: JSON.stringify({ success: true, emailId, removedLabel: change.label, removedMailboxId: mailboxId }),
             },
           ],
         };
