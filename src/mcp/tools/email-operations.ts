@@ -11,6 +11,7 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { buildDraftBody } from './draft-body.js';
+import { defaultFirst, identitiesOrNone, inOrder } from './identities.js';
 import { labelChange, labelInputs } from './labels.js';
 import { findQuote } from './quote.js';
 import { approverFor } from '../approval.js';
@@ -760,15 +761,8 @@ export function registerEmailOperationTools(
           }
         }
 
-        // Try to get identity separately (needs submission capability)
-        let identity: { id: string; email: string; name?: string | null } | undefined;
-        try {
-          const identities = await jmapClient.call('Identity/get', { accountId });
-          identity = identities.list[0];
-        } catch {
-          // Identity fetch failed - draft will be created without from field
-          logger.debug('Could not fetch identity for draft - will create without from field');
-        }
+        // Asked separately (needs submission capability): without an identity, the draft has no from field
+        const identity = (await identitiesOrNone(jmapClient, logger)).at(0);
         if (!getResult.ok) {
           logger.error({ error: getResult.error }, 'JMAP error getting mailboxes');
           return {
@@ -1152,7 +1146,7 @@ export function registerEmailOperationTools(
         const [identityResult, mailboxResult] = await jmapClient.requestSettled((b) => [
           b.call('Identity/get', { accountId }),
           b.call('Mailbox/get', { accountId, properties: ['id', 'role'] }),
-        ]);
+        ], inOrder(jmapClient));
 
         if (!identityResult.ok) {
           logger.error({ error: identityResult.error }, 'Failed to get identity');
@@ -1167,8 +1161,8 @@ export function registerEmailOperationTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,

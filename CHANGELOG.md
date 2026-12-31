@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Fixed
+- E-mails leave from the default identity of Twake Mail. The server gives the identities in no order, and the first one was taken: an account with several addresses, or a team mailbox, could write from another one. `JMAP_DEFAULT_FROM` still chooses the address of the e-mails sent.
+
 ## [7.2.0] - 2026-12-31
 
 ### Added

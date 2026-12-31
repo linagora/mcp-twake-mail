@@ -12,6 +12,7 @@ import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
 import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
+import { defaultFirst, inOrder } from './identities.js';
 import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 import { quoteOriginal } from './quote.js';
 import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, replyRecipients, replySubject, threadingHeaders } from './reply.js';
@@ -127,7 +128,7 @@ export function registerEmailSendingTools(
         const [identityResult, mailboxResult] = await jmapClient.requestSettled((b) => [
           b.call('Identity/get', { accountId }),
           b.call('Mailbox/get', { accountId, properties: ['id', 'role'] }),
-        ]);
+        ], inOrder(jmapClient));
 
         // Parse Identity response
         if (!identityResult.ok) {
@@ -143,8 +144,8 @@ export function registerEmailSendingTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,
@@ -411,7 +412,7 @@ export function registerEmailSendingTools(
             fetchTextBodyValues: true,
             fetchHTMLBodyValues: true,
           }),
-        ]);
+        ], inOrder(jmapClient));
 
         // Parse Identity response
         if (!identityResult.ok) {
@@ -427,8 +428,8 @@ export function registerEmailSendingTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,
@@ -754,7 +755,7 @@ export function registerEmailSendingTools(
             fetchHTMLBodyValues: true,
             bodyProperties: ['partId', 'blobId', 'type', 'name', 'size', 'disposition', 'cid'],
           }),
-        ]);
+        ], inOrder(jmapClient));
 
         // Parse Identity response
         if (!identityResult.ok) {
@@ -770,8 +771,8 @@ export function registerEmailSendingTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,
