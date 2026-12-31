@@ -12,7 +12,7 @@ import { approverFor } from '../approval.js';
 import { buildDraftBody } from './draft-body.js';
 import { quoteOriginal, type OriginalWithBody } from './quote.js';
 import { draftFiles, promptFiles, uploadFiles, type DraftFileOptions, type LocalFile } from './files.js';
-import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 const fail = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] });
 
@@ -72,7 +72,7 @@ export function registerReplyDraftTool(
         if (!mailboxes.ok) return fail('Failed to get mailboxes');
         const drafts = mailboxes.value.list.find((m) => m.role === 'drafts');
         const original: OriginalWithBody | undefined = got.ok ? got.value.list[0] : undefined;
-        if (!original) return fail(`Original email not found: ${originalEmailId}`);
+        if (!original) return fail(originalNotFound(originalEmailId));
         if (!drafts) return fail('No Drafts mailbox found. Cannot create draft.');
 
         // Without the submission capability there is no identity: no From, and reply-all keeps every address

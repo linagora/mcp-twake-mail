@@ -13,7 +13,7 @@ import type { SignatureContent } from '../../signature/index.js';
 import { buildDraftBody } from './draft-body.js';
 import { findQuote } from './quote.js';
 import { approverFor } from '../approval.js';
-import { describeOriginal, ORIGINAL_PROPERTIES, threadingHeaders, type Original } from './reply.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, threadingHeaders, type Original } from './reply.js';
 import { draftFiles, promptFiles, uploadFiles, type DraftFileOptions, type LocalFile } from './files.js';
 
 /**
@@ -764,7 +764,7 @@ export function registerEmailOperationTools(
           if (!original) {
             return {
               isError: true,
-              content: [{ type: 'text' as const, text: `Original email not found: ${replyToEmailId}` }],
+              content: [{ type: 'text' as const, text: originalNotFound(replyToEmailId) }],
             };
           }
         }

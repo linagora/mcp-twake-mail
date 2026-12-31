@@ -123,7 +123,8 @@ describe('reply_draft', () => {
     const r = await tool().handler({ originalEmailId: 'e1', body: 'Validé.' });
 
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain('Original email not found: e1');
+    // else an assistant writes a new e-mail instead, without saying so
+    expect(r.content[0].text).toMatch(/^Original email not found: e1\. .*tell the user/);
     expect(setCalls()).toEqual([]);
   });
 

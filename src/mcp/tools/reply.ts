@@ -16,6 +16,10 @@ export interface Original {
   receivedAt?: string | null;
 }
 
+/** Told only that it is missing, an assistant writes a new e-mail instead of the reply, without a word to the user. */
+export const originalNotFound = (id: string): string =>
+  `Original email not found: ${id}. It may have been deleted: tell the user, and write no other e-mail instead unless they ask.`;
+
 /** The properties of the original to fetch with Email/get. */
 export const ORIGINAL_PROPERTIES = ['messageId', 'references', 'subject', 'from', 'to', 'cc', 'replyTo', 'sentAt', 'receivedAt'] as const;
 

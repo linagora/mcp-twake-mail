@@ -14,7 +14,7 @@ import { approverFor } from '../approval.js';
 import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
 import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 import { quoteOriginal } from './quote.js';
-import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 /**
  * Annotations for send operations (not idempotent - each call sends a new email).
@@ -499,7 +499,7 @@ export function registerEmailSendingTools(
             content: [
               {
                 type: 'text' as const,
-                text: `Original email not found: ${originalEmailId}`,
+                text: originalNotFound(originalEmailId),
               },
             ],
           };
@@ -842,7 +842,7 @@ export function registerEmailSendingTools(
             content: [
               {
                 type: 'text' as const,
-                text: `Original email not found: ${originalEmailId}`,
+                text: originalNotFound(originalEmailId),
               },
             ],
           };

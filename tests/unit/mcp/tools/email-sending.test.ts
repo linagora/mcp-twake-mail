@@ -631,8 +631,7 @@ describe('Email Sending Tools', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('Original email not found');
-      expect(result.content[0].text).toContain('nonexistent-email-id');
+      expect(result.content[0].text).toMatch(/^Original email not found: nonexistent-email-id\. .*tell the user/);
     });
   });
 
@@ -1267,8 +1266,7 @@ describe('Email Sending Tools', () => {
       });
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain('Original email not found');
-      expect(result.content[0].text).toContain('nonexistent-email-id');
+      expect(result.content[0].text).toMatch(/^Original email not found: nonexistent-email-id\. .*tell the user/);
     });
 
     it('should forward to multiple recipients with cc and bcc', async () => {
