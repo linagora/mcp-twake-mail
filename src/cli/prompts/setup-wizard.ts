@@ -252,7 +252,7 @@ export async function promptDefaultFrom(): Promise<string | undefined> {
  */
 export async function promptSignaturePath(): Promise<string | undefined> {
   const shouldConfigure = await confirm({
-    message: 'Configure email signature file?',
+    message: 'Use a signature file, in place of the signature set in Twake Mail?',
     default: false,
   });
 

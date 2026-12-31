@@ -12,6 +12,7 @@ import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
 import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
+import { defaultFirst, inOrder, signatureOf } from './identities.js';
 import { EMPTY_LINE, markdownBody } from './markdown-body.js';
 import { quoteOriginal } from './quote.js';
 import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, replyRecipients, replySubject, threadingHeaders } from './reply.js';
@@ -127,7 +128,7 @@ export function registerEmailSendingTools(
         const [identityResult, mailboxResult] = await jmapClient.requestSettled((b) => [
           b.call('Identity/get', { accountId }),
           b.call('Mailbox/get', { accountId, properties: ['id', 'role'] }),
-        ]);
+        ], inOrder(jmapClient));
 
         // Parse Identity response
         if (!identityResult.ok) {
@@ -143,8 +144,8 @@ export function registerEmailSendingTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,
@@ -196,13 +197,14 @@ export function registerEmailSendingTools(
         // Priority: explicit from parameter > defaultFrom config > identity.email
         const senderEmail = from || defaultFrom || identity.email;
         const senderName = identity.name; // Always use identity name
+        const signature = signatureContent ?? signatureOf(identities, senderEmail);
 
         const emailCreate: Record<string, unknown> = {
           mailboxIds: { [draftsMailboxId]: true },
           from: [{ name: senderName, email: senderEmail }],
           to: to.map((email) => ({ email })),
           subject,
-          ...versions(body, htmlBody, signatureContent),
+          ...versions(body, htmlBody, signature),
         };
 
         // Add optional address fields
@@ -224,7 +226,7 @@ export function registerEmailSendingTools(
         }
 
         // Step 4: Create email and submit in single batch
-        const refused = await approverFor(server).gate('send_email', async () => ({ action: 'send_email', details: approverFor(server).message(emailCreate) }));
+        const refused = await approverFor(server).gate('send_email', async () => ({ action: 'send_email', details: approverFor(server).message(emailCreate, { signature: signature?.text }) }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { email: asEmailCreate(emailCreate) } }),
@@ -411,7 +413,7 @@ export function registerEmailSendingTools(
             fetchTextBodyValues: true,
             fetchHTMLBodyValues: true,
           }),
-        ]);
+        ], inOrder(jmapClient));
 
         // Parse Identity response
         if (!identityResult.ok) {
@@ -427,8 +429,8 @@ export function registerEmailSendingTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,
@@ -532,6 +534,7 @@ export function registerEmailSendingTools(
         // Priority: explicit from parameter > defaultFrom config > identity.email
         const senderEmail = from || defaultFrom || identity.email;
         const senderName = identity.name; // Always use identity name
+        const signature = signatureContent ?? signatureOf(identities, senderEmail);
         const { language, timeZone } = approverFor(server).opts;
         const quoted = quote === false ? undefined : quoteOriginal(original, { language, timeZone });
 
@@ -542,7 +545,7 @@ export function registerEmailSendingTools(
           subject,
           inReplyTo,
           references,
-          ...versions(body, htmlBody, signatureContent, quoted),
+          ...versions(body, htmlBody, signature, quoted),
         };
 
         // Add cc if non-empty
@@ -561,7 +564,7 @@ export function registerEmailSendingTools(
         }
 
         // Step 7: Create email and submit in single batch
-        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, quoted?.text)] }));
+        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature: signature?.text, quoted: quoted?.text })] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { reply: asEmailCreate(emailCreate) } }),
@@ -754,7 +757,7 @@ export function registerEmailSendingTools(
             fetchHTMLBodyValues: true,
             bodyProperties: ['partId', 'blobId', 'type', 'name', 'size', 'disposition', 'cid'],
           }),
-        ]);
+        ], inOrder(jmapClient));
 
         // Parse Identity response
         if (!identityResult.ok) {
@@ -770,8 +773,8 @@ export function registerEmailSendingTools(
           };
         }
 
-        const identities = identityResult.value.list;
-        if (!identities || identities.length === 0) {
+        const identities = await defaultFirst(jmapClient, identityResult.value.list);
+        if (identities.length === 0) {
           logger.error({}, 'No sending identity available');
           return {
             isError: true,
@@ -902,18 +905,18 @@ ${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')
         const noteHtml = htmlNote ? `<div>${htmlNote}</div>` : markdownBody(note ?? '');
         let htmlBodyContent = noteHtml ? `${noteHtml}\n${EMPTY_LINE}\n${htmlForwardHeader}` : htmlForwardHeader;
 
-        // Step 5: Apply signature if configured
-        if (signatureContent) {
-          plainTextBody = appendSignature(plainTextBody, signatureContent.text, false);
-          htmlBodyContent = appendSignature(htmlBodyContent, signatureContent.html, true);
-        }
-        if (!htmlNote) htmlBodyContent = inPlainFont(htmlBodyContent); // the original keeps the fonts it has
-
-        // Step 6: Build email object with sender address priority chain
+        // Step 5: Pick the sender address, then apply its signature
         // Priority: explicit from parameter > defaultFrom config > identity.email
         const senderEmail = from || defaultFrom || identity.email;
         const senderName = identity.name; // Always use identity name
+        const signature = signatureContent ?? signatureOf(identities, senderEmail);
+        if (signature) {
+          plainTextBody = appendSignature(plainTextBody, signature.text, false);
+          htmlBodyContent = appendSignature(htmlBodyContent, signature.html, true);
+        }
+        if (!htmlNote) htmlBodyContent = inPlainFont(htmlBodyContent); // the original keeps the fonts it has
 
+        // Step 6: Build email object
         // Build email object with textBody/htmlBody
         // Note: We use textBody/htmlBody + attachments property instead of bodyStructure
         // because Apache James ignores bodyValues when bodyStructure is present
@@ -964,7 +967,7 @@ ${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')
         }
 
         // Step 8: Create email and submit in single batch
-        const refused = await approverFor(server).gate('forward_email', async () => ({ action: 'forward_email', details: [['email', [original.from?.[0] ? (original.from[0].name ? `${original.from[0].name} <${original.from[0].email}>` : original.from[0].email) : undefined, original.subject].filter(Boolean).join(' · ')], ...approverFor(server).message(emailCreate)] }));
+        const refused = await approverFor(server).gate('forward_email', async () => ({ action: 'forward_email', details: [['email', [original.from?.[0] ? (original.from[0].name ? `${original.from[0].name} <${original.from[0].email}>` : original.from[0].email) : undefined, original.subject].filter(Boolean).join(' · ')], ...approverFor(server).message(emailCreate, { signature: signature?.text })] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { forward: asEmailCreate(emailCreate) } }),

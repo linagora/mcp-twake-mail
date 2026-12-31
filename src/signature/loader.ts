@@ -40,7 +40,7 @@ export async function loadSignature(
     // Don't crash if file missing - just log warning
     logger.warn(
       { error, path: expandedPath },
-      'Failed to load signature file - emails will be sent without signature'
+      'Failed to load signature file - emails will take the signature set in Twake Mail, if any'
     );
     return undefined;
   }

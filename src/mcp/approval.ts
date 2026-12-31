@@ -108,8 +108,13 @@ export interface ApprovalOptions {
   timeZone?: string;
   /** Tools the user chose to run without a prompt (JMAP_APPROVAL_EXEMPT). */
   exempt?: string[];
-  /** The configured signature (plain text): the prompt names it instead of repeating it. */
+}
+
+/** What the server itself put in an e-mail (plain text): long, and known to the user, it is named, not repeated. */
+export interface Added {
   signature?: string;
+  /** The original, at the end of a reply that leaves at once. */
+  quoted?: string;
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -171,11 +176,8 @@ export class Approver {
     return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
   }
 
-  /**
-   * The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. `quoted` is the original
-   * that the server itself put at the end of the text: long, and known to the user, it is named, not repeated.
-   */
-  message(e: Record<string, unknown>, quoted?: string): [Label, string | undefined][] {
+  /** The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. */
+  message(e: Record<string, unknown>, { signature: added, quoted }: Added = {}): [Label, string | undefined][] {
     const values = Object.values((e.bodyValues ?? {}) as Record<string, { value: string }>);
     const textPart = (e.textBody as { partId: string }[] | undefined)?.[0]?.partId;
     const htmlPart = (e.htmlBody as { partId: string }[] | undefined)?.[0]?.partId;
@@ -184,9 +186,9 @@ export class Approver {
     if (textPart && bodies[textPart]) text = bodies[textPart].value;
     else if (htmlPart && bodies[htmlPart]) text = htmlToText(bodies[htmlPart].value);
     else if (values.length) text = values[0].value;
-    // The configured signature ("-- " delimiter, RFC 3676) is long and always the same: name it, do not repeat it.
-    // Only that exact signature is named: any other text after a delimiter, a quoted original included, is shown.
-    const signature = this.opts.signature?.replace(/\r\n/g, '\n').trim();
+    // Only that exact signature ("-- " delimiter, RFC 3676) is named: any other text after a delimiter, a quoted original
+    // included, is shown.
+    const signature = added?.replace(/\r\n/g, '\n').trim();
     if (text) text = text.replace(/\r\n/g, '\n');
     if (text && quoted && text.endsWith(`\n\n${quoted}`)) text = `${text.slice(0, -quoted.length).trimEnd()}\n[${this.label('quoted')}]`;
     const at = text && signature ? text.indexOf(`\n-- \n${signature}`) : -1;
@@ -207,8 +209,8 @@ export class Approver {
     ];
   }
 
-  /** A stored e-mail (a draft about to be sent), read back with its text. */
-  async stored(jmap: JmapClient, id: string): Promise<[Label, string | undefined][]> {
+  /** A stored e-mail (a draft about to be sent), read back with its text. `signature` gives the one of who sends it. */
+  async stored(jmap: JmapClient, id: string, signature: (sender?: string) => string | undefined): Promise<[Label, string | undefined][]> {
     const res = await jmap
       .call('Email/get', {
         accountId: jmap.getPrimaryAccountId(),
@@ -224,7 +226,7 @@ export class Approver {
       });
     const e = res?.list[0];
     if (!e) return [['draft', id]];
-    return this.message(e);
+    return this.message(e, { signature: signature(e.from?.[0]?.email) });
   }
 
   /** "Bob DURAND <bob@…> · 2026-10-30 14:02 · Subject", one line per e-mail (at most 10). */

@@ -71,7 +71,7 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 - **Threaded drafts**: `create_draft` threads replies with `replyToEmailId` (the e-mail answered) or `inReplyTo` (its Message-ID, which `get_email` returns as `messageId`), filling the `In-Reply-To` and `References` headers.
 - **Replies**: `reply_draft` prepares an answer without sending it, and `reply_email` sends it: `Re:` subject, threading headers, recipients of the original (reply-all optional), your signature, then the quoted original ("On …, X wrote:", in French with `USER_LANGUAGE=fr`), which `quote: false` leaves out.
 - **Attachments on drafts**: `create_draft`, `reply_draft` and `update_draft` attach files taken from the upload folder only (`JMAP_UPLOAD_DIR`); a path outside it, also through a symbolic link, is refused, and the approval prompt lists each file with its size.
-- **Signatures**: a Markdown signature file is converted to HTML and plain text and appended to drafts and sent emails.
+- **Signatures**: drafts and sent e-mails carry the signature set in Twake Mail for the address that sends. One that starts with closing words and a `--` line of its own is taken from below that line: the server adds the delimiter, and the assistant writes the closing words. A Markdown file (`JMAP_SIGNATURE_PATH`), when there is one, takes its place.
 - **Labels of Twake Mail**: `add_label` and `remove_label`, alone or in batches, take the name of a label as Twake Mail shows it. Only the label changes: the e-mail stays in its folder, read or not. A name that no label has is refused with the ones there are, since only you make one. `get_email`, `search_emails`, `get_thread_emails` and `get_email_labels` give the labels of each e-mail. `mailboxId` instead of `label` puts an e-mail in one more folder.
 - **All exchanges with someone**: `search_emails participant=<address, name or domain>` finds it in From, To, Cc or Bcc, in every mailbox, with the mailbox names of each e-mail; narrow it with dates or a mailbox first, and page with `position: nextPosition` when every exchange is needed.
 - **Search by subject**: `search_emails subject=P16` keeps only the e-mails whose subject holds every word asked, in any order, whatever their case, accents and punctuation (a phrase between quotes stays whole). Some servers, the JMAP server of Twake among them, also match parts of words: "P16" found "PR #163". The server's matches are read 500 at most per call to fill a page, so a page may come back short, or empty with a note that says why, while `hasMore` is true.
@@ -155,8 +155,8 @@ See [docs/oidc-configuration.md](docs/oidc-configuration.md) and [docs/auto-disc
 
 | Variable | Description | Default |
 |---|---|---|
-| `JMAP_DEFAULT_FROM` | Default sender address | account identity |
-| `JMAP_SIGNATURE_PATH` | Markdown signature file (inline HTML allowed) | none |
+| `JMAP_DEFAULT_FROM` | Default sender address | default identity of the account |
+| `JMAP_SIGNATURE_PATH` | Markdown signature file (inline HTML allowed) | signature set in Twake Mail |
 | `JMAP_DOWNLOAD_DIR` | Folder where `download_attachment` saves files (`~` is your home folder) | `~/Downloads` |
 | `JMAP_UPLOAD_DIR` | The only folder whose files `create_draft`, `reply_draft` and `update_draft` may attach (`~` is your home folder) | `Uploads` inside the download folder, created when needed |
 | `JMAP_REQUEST_TIMEOUT` | Request timeout (ms) | `30000` |
@@ -175,7 +175,7 @@ Head of Operations, Example Corp
 [jane.doe@example.com](mailto:jane.doe@example.com)
 ```
 
-The signature is read at startup: restart the server after editing it.
+The file is read at startup: restart the server after editing it. The signature set in Twake Mail is read for each e-mail: a change there goes in the next one.
 
 ### Prior approval
 

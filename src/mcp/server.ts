@@ -76,7 +76,6 @@ export async function startServer(): Promise<void> {
       as: config.JMAP_DEFAULT_FROM ?? (account.username || undefined),
       timeZone: config.USER_TIMEZONE,
       exempt: (config.JMAP_APPROVAL_EXEMPT ?? '').split(',').map((t) => t.trim()).filter(Boolean),
-      signature: signatureContent?.text,
     });
     registerAllTools(
       server,

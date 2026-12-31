@@ -12,6 +12,7 @@ import { approverFor } from '../approval.js';
 import { buildDraftBody } from './draft-body.js';
 import { quoteOriginal, type OriginalWithBody } from './quote.js';
 import { draftFiles, promptFiles, uploadFiles, type DraftFileOptions, type LocalFile } from './files.js';
+import { identitiesOrNone, signatureOf } from './identities.js';
 import { describeOriginal, ORIGINAL_PROPERTIES, originalNotFound, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 const fail = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] });
@@ -76,12 +77,9 @@ export function registerReplyDraftTool(
         if (!drafts) return fail('No Drafts mailbox found. Cannot create draft.');
 
         // Without the submission capability there is no identity: no From, and reply-all keeps every address
-        let identity: { email: string; name?: string | null } | undefined;
-        try {
-          identity = (await jmapClient.call('Identity/get', { accountId })).list[0];
-        } catch {
-          logger.debug('Could not fetch identity for reply_draft - will create without from field');
-        }
+        const identities = await identitiesOrNone(jmapClient, logger);
+        const identity = identities.at(0);
+        const signed = signatureContent ?? signatureOf(identities);
 
         const recipients = replyRecipients(original, identity?.email, replyAll);
         if (!recipients) return fail('Original email has no sender address to reply to.');
@@ -95,7 +93,7 @@ export function registerReplyDraftTool(
           ...buildDraftBody({
             body,
             htmlBody,
-            signature: signatureContent,
+            signature: signed,
             includeSignature: signature !== false,
             quote: quote === false ? undefined : quoteOriginal(original, { language, timeZone }),
           }),
@@ -110,7 +108,7 @@ export function registerReplyDraftTool(
           action: 'reply_draft',
           details: [
             ['in_reply_to', describeOriginal(original)],
-            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate),
+            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed?.text }),
           ],
         }));
         if (refused) return refused;

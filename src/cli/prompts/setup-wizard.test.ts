@@ -98,7 +98,7 @@ describe('promptSignaturePath', () => {
 
     expect(result).toBeUndefined();
     expect(confirm).toHaveBeenCalledWith({
-      message: 'Configure email signature file?',
+      message: 'Use a signature file, in place of the signature set in Twake Mail?',
       default: false,
     });
     expect(input).not.toHaveBeenCalled();
