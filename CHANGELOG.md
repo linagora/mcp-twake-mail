@@ -4,6 +4,8 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [7.3.1] - 2026-12-31
+
 ### Security
 - The approval prompt shows the HTML version of an e-mail too, as text, when it does not say what the plain text says. Both versions leave and most mail apps show the HTML one, while the prompt showed the plain text only: an assistant could have one text approved and send another. What may hide, move or add words is told between `‹` and `›`, as is the address of a link that its text does not show. This covers `send_email`, `reply_email`, `forward_email`, `create_draft`, `reply_draft`, `update_draft` and `send_draft`. A draft with an HTML version only is shown as text, no longer as its HTML code.
 - A name or a subject stays on its line in a prompt, and a name that could pass for another address, or for several, is between quotes. They may come from the sender of an e-mail, who could add lines to the prompt, such as a second `To:`.
