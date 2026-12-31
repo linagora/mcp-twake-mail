@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Fixed
+- `forward_email` keeps the line ends of a message without HTML.
+
 ## [7.3.0] - 2026-12-31
 
 ### Added

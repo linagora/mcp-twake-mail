@@ -863,7 +863,8 @@ export function registerEmailSendingTools(
 
         // Step 3: Extract original email body content
         const originalTextPartId = original.textBody?.[0]?.partId;
-        const originalHtmlPartId = original.htmlBody?.[0]?.partId;
+        // A message without HTML gives its text here too
+        const originalHtmlPartId = original.htmlBody?.[0]?.type === 'text/plain' ? undefined : original.htmlBody?.[0]?.partId;
         const originalTextBody = originalTextPartId ? original.bodyValues?.[originalTextPartId]?.value || '' : '';
         const originalHtmlBody = originalHtmlPartId ? original.bodyValues?.[originalHtmlPartId]?.value || '' : '';
 
