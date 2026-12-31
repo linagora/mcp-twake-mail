@@ -4,6 +4,8 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [7.3.0] - 2026-12-31
+
 ### Added
 - Without a signature file, drafts and sent e-mails carry the signature set in Twake Mail for the address that sends, where they had none. It is read for each e-mail: a change there goes in the next one. A `--` line of its own at the start, and the closing words above it, are left out, as the e-mail has both. `JMAP_SIGNATURE_PATH` still takes its place.
 
