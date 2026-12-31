@@ -690,15 +690,15 @@ export function registerEmailOperationTools(
       title: 'Create Draft Email',
       description:
         'Create a new draft email in the Drafts mailbox for later editing or sending. ' +
-        'The draft is multipart (text + HTML): pass htmlBody for rich formatting, otherwise HTML is generated from body. ' +
+        'Write body in Markdown: the draft is formatted (HTML), with this same text for the mail apps that show plain text. ' +
         'The configured signature is appended automatically (set signature=false to omit it): do not add it yourself.',
       inputSchema: {
         to: z.array(z.string().email()).optional().describe('Recipient email addresses'),
         cc: z.array(z.string().email()).optional().describe('CC email addresses'),
         bcc: z.array(z.string().email()).optional().describe('BCC email addresses'),
         subject: z.string().optional().describe('Email subject'),
-        body: z.string().optional().describe('Plain text email body (without signature)'),
-        htmlBody: z.string().optional().describe('HTML email body fragment (without signature, no <html>/<body> wrapper)'),
+        body: z.string().optional().describe('Text of the email, in Markdown (without signature)'),
+        htmlBody: z.string().optional().describe('HTML fragment, to replace the one made from body (without signature, no <html>/<body> wrapper)'),
         signature: z.boolean().optional().describe('Append the configured signature (default true)'),
         inReplyTo: z.string().optional().describe('Message-ID of the email being replied to (with or without angle brackets)'),
         replyToEmailId: z
@@ -934,11 +934,11 @@ export function registerEmailOperationTools(
     'update_draft',
     {
       title: 'Update Draft Email',
-      description: 'Update an existing draft email: subject, body (plain text, without signature: the configured signature is added) or recipients. The draft is replaced by a new one (JMAP e-mails are immutable): use the returned draftId afterwards. Supports optimistic concurrency control via ifInState.',
+      description: 'Update an existing draft email: subject, body (in Markdown, without signature: the configured signature is added) or recipients. The draft is replaced by a new one (JMAP e-mails are immutable): use the returned draftId afterwards. Supports optimistic concurrency control via ifInState.',
       inputSchema: {
         draftId: z.string().describe('The unique identifier of the draft email to update'),
         subject: z.string().optional().describe('New subject line'),
-        body: z.string().optional().describe('New plain text body'),
+        body: z.string().optional().describe('New text of the email, in Markdown'),
         to: z.array(z.string().email()).optional().describe('New recipient list'),
         cc: z.array(z.string().email()).optional().describe('New CC list'),
         bcc: z.array(z.string().email()).optional().describe('New BCC list'),

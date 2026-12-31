@@ -67,8 +67,9 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 
 - **Four authentication methods**: Basic, Bearer token, OIDC with PKCE (enterprise SSO, automatic token refresh) and **token command** (short-lived tokens from an external broker).
 - **Auto-discovery**: configure with just your email address (DNS SRV, `.well-known/jmap`, OAuth metadata).
-- **Rich drafts**: `create_draft` builds a `multipart/alternative` message (plain text + HTML) from `body` (plain text, HTML generated) or `htmlBody` (rich formatting), and threads replies with `replyToEmailId` (the e-mail answered) or `inReplyTo` (its Message-ID, which `get_email` returns as `messageId`), filling the `In-Reply-To` and `References` headers.
-- **Reply drafts**: `reply_draft` prepares an answer without sending it: `Re:` subject, threading headers, recipients of the original (reply-all optional), your signature, then the quoted original ("On …, X wrote:", in French with `USER_LANGUAGE=fr`).
+- **Formatted e-mails**: the assistant writes `body` in Markdown (bold, lists, tables, links, quotes, code), and the e-mail leaves as `multipart/alternative`: that text, and an HTML version made from it, for drafts, sent e-mails, replies and the note of a forward. What is not Markdown stays as typed: line breaks, `5*3*2`, `\\server\share`, HTML tags; an image becomes a link. `htmlBody` replaces the HTML version.
+- **Threaded drafts**: `create_draft` threads replies with `replyToEmailId` (the e-mail answered) or `inReplyTo` (its Message-ID, which `get_email` returns as `messageId`), filling the `In-Reply-To` and `References` headers.
+- **Replies**: `reply_draft` prepares an answer without sending it, and `reply_email` sends it: `Re:` subject, threading headers, recipients of the original (reply-all optional), your signature, then the quoted original ("On …, X wrote:", in French with `USER_LANGUAGE=fr`), which `quote: false` leaves out.
 - **Attachments on drafts**: `create_draft`, `reply_draft` and `update_draft` attach files taken from the upload folder only (`JMAP_UPLOAD_DIR`); a path outside it, also through a symbolic link, is refused, and the approval prompt lists each file with its size.
 - **Signatures**: a Markdown signature file is converted to HTML and plain text and appended to drafts and sent emails.
 - **All exchanges with someone**: `search_emails participant=<address, name or domain>` finds it in From, To, Cc or Bcc, in every mailbox, with the mailbox names of each e-mail; narrow it with dates or a mailbox first, and page with `position: nextPosition` when every exchange is needed.
@@ -190,11 +191,12 @@ Subject: Re: Budget 2027
 Text:
 Approved, thanks Bob.
 [signature included]
+[original message quoted]
 
 Ref. 3f9a1c · Accept to do it now, refuse to cancel.
 ```
 
-- Sending tools show the e-mail as it will leave: sender, the recipients the server computed (reply-all included), subject, text and attachments. `send_draft` reads the draft back first.
+- Sending tools show the e-mail as it will leave: sender, the recipients the server computed (reply-all included), subject, text and attachments. Your signature, and the original that `reply_email` quotes, are named rather than repeated. `send_draft` reads the draft back first.
 - Other tools list the e-mails they touch (sender, date, subject; at most 10 shown) and the folders by name.
 - The server acts only on *accept*. A refusal, a dismissal, a timeout or an error sends and changes nothing, and the tool tells the assistant not to retry.
 - A client without elicitation support gets an error and nothing is done. Set `JMAP_APPROVAL=client` only if your MCP client asks you to confirm every write tool itself.

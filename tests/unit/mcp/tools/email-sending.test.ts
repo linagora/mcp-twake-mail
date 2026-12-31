@@ -673,7 +673,21 @@ describe('Email Sending Tools', () => {
 
       const sendCall = (jmap.request as ReturnType<typeof vi.fn>).mock.calls[1][0];
       const emailSetCall = sendCall.find((call: unknown[]) => call[0] === 'Email/set');
-      expect(emailSetCall[1].create.email.bodyValues.text.value).toBe('Hello, World!\n\n-- \nBest regards,\nJohn Doe');
+      const { textBody, htmlBody, bodyValues } = emailSetCall[1].create.email;
+      expect(textBody).toEqual([{ partId: 'text', type: 'text/plain' }]);
+      expect(bodyValues.text.value).toBe('Hello, World!\n\n-- \nBest regards,\nJohn Doe');
+      // and an HTML version made from the text, signed too
+      expect(htmlBody).toEqual([{ partId: 'html', type: 'text/html' }]);
+      expect(bodyValues.html.value).toMatch(/<p style="[^"]+">Hello, World!<\/p>[\s\S]*-- <br>\n<p>Best regards,<br\/>John Doe<\/p>/);
+    });
+
+    it('says that the text is Markdown and that the signature is added', () => {
+      registerEmailSendingTools(mockServer, jmap.client, mockLogger);
+      for (const name of ['send_email', 'reply_email']) {
+        const { description, inputSchema } = registeredTools.get(name)!.config;
+        expect(description, name).toContain('The configured signature is appended automatically: do not add it yourself.');
+        expect((inputSchema.body as { description: string }).description, name).toContain('Markdown');
+      }
     });
 
     it('sends email with HTML signature appended', async () => {
@@ -707,7 +721,9 @@ describe('Email Sending Tools', () => {
 
       const sendCall = (jmap.request as ReturnType<typeof vi.fn>).mock.calls[1][0];
       const emailSetCall = sendCall.find((call: unknown[]) => call[0] === 'Email/set');
-      expect(emailSetCall[1].create.email.bodyValues.html.value).toBe('<p>Hello, World!</p><br/><br/>-- <br/><p>Best regards,<br/>John Doe</p>');
+      expect(emailSetCall[1].create.email.bodyValues.html.value).toBe(
+        '<p>Hello, World!</p>\n<div class="signature" style="margin-top:14px;color:#555555">-- <br>\n<p>Best regards,<br/>John Doe</p></div>'
+      );
     });
 
     it('sends email without signature when not configured', async () => {
@@ -857,6 +873,9 @@ describe('Email Sending Tools', () => {
               messageId: ['<msg1@example.com>'],
               subject: 'Original Subject',
               from: [{ name: 'Sender', email: 'sender@example.com' }],
+              textBody: [{ partId: '1', type: 'text/plain' }],
+              htmlBody: [{ partId: '2', type: 'text/html' }],
+              bodyValues: { 1: { value: 'Shall we?' }, 2: { value: '<html><body><p>Shall <i>we</i>?</p></body></html>' } },
             }],
           }, 'getOriginal'],
         ],
@@ -869,22 +888,27 @@ describe('Email Sending Tools', () => {
         ],
       };
 
-      (jmap.request as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(setupResponse)
-        .mockResolvedValueOnce(sendResponse);
-
-
+      const reply = async (args: Record<string, unknown>) => {
+        const request = jmap.request as ReturnType<typeof vi.fn>;
+        request.mockReset().mockResolvedValueOnce(setupResponse).mockResolvedValueOnce(sendResponse);
+        await registeredTools.get('reply_email')!.handler({ originalEmailId: 'original-email-1', body: 'This is my **reply**.', ...args });
+        const { htmlBody, bodyValues } = request.mock.calls[1][0].find((call: unknown[]) => call[0] === 'Email/set')[1].create.reply;
+        expect(htmlBody).toEqual([{ partId: 'html', type: 'text/html' }]);
+        return { text: bodyValues.text.value, html: bodyValues.html.value };
+      };
       registerEmailSendingTools(mockServer, jmap.client, mockLogger, { signatureContent: mockSignature });
-      const tool = registeredTools.get('reply_email')!;
 
-      await tool.handler({
-        originalEmailId: 'original-email-1',
-        body: 'This is my reply.',
+      // then the original, as a reply draft quotes it
+      const quoted = await reply({ quote: true });
+      expect(quoted.text).toBe('This is my **reply**.\n\n-- \nBest regards,\nJohn Doe\n\nSender <sender@example.com> wrote:\n> Shall we?');
+      expect(quoted.html).toMatch(/This is my <strong>reply<\/strong>\.<\/p>[\s\S]*John Doe[\s\S]*<blockquote [^>]*><p>Shall <i>we<\/i>\?<\/p><\/blockquote>/);
+      const own = await reply({ quote: true, htmlBody: '<p>Mine</p>' });
+      expect(own.text).toBe(quoted.text);
+      expect(own.html).toMatch(/<p>Mine<\/p>[\s\S]*John Doe[\s\S]*<blockquote/);
+      expect(await reply({ quote: false })).toEqual({
+        text: 'This is my **reply**.\n\n-- \nBest regards,\nJohn Doe',
+        html: expect.not.stringContaining('blockquote'),
       });
-
-      const sendCall = (jmap.request as ReturnType<typeof vi.fn>).mock.calls[1][0];
-      const emailSetCall = sendCall.find((call: unknown[]) => call[0] === 'Email/set');
-      expect(emailSetCall[1].create.reply.bodyValues.text.value).toBe('This is my reply.\n\n-- \nBest regards,\nJohn Doe');
     });
 
     it('uses defaultFrom in reply when from parameter not provided', async () => {
@@ -1115,7 +1139,7 @@ describe('Email Sending Tools', () => {
       await tool.handler({
         originalEmailId: 'original-email-1',
         to: ['recipient@example.com'],
-        note: 'FYI - check this out!',
+        note: 'FYI - **check** this out!',
       });
 
       // Verify note appears before forwarded content
@@ -1123,8 +1147,11 @@ describe('Email Sending Tools', () => {
       const emailSetCall = sendCall.find((call: unknown[]) => call[0] === 'Email/set');
       const textBodyValue = emailSetCall[1].create.forward.bodyValues.text.value;
 
-      expect(textBodyValue).toContain('FYI - check this out!');
-      expect(textBodyValue.indexOf('FYI - check this out!')).toBeLessThan(textBodyValue.indexOf('Forwarded message'));
+      expect(textBodyValue).toContain('FYI - **check** this out!');
+      expect(textBodyValue.indexOf('FYI')).toBeLessThan(textBodyValue.indexOf('Forwarded message'));
+      const htmlBodyValue = emailSetCall[1].create.forward.bodyValues.html.value;
+      // in one font, the forwarded content included
+      expect(htmlBodyValue).toMatch(/^<div style="font-family:[^"]+">\n<p style="[^"]+">FYI - <strong>check<\/strong> this out!<\/p>\n<div [\s\S]*Forwarded message[\s\S]*Original body[\s\S]*<\/div>\n<\/div>$/);
     });
 
     it('should not duplicate Fwd: prefix', async () => {

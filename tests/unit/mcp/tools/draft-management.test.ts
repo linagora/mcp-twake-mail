@@ -147,12 +147,12 @@ describe('Draft Management Tools', () => {
         },
       });
 
-      await tool.handler({ draftId: 'draft-1', body: 'New' });
+      await tool.handler({ draftId: 'draft-1', body: '**New**' });
 
       const created = setCall()[1].create.draft;
-      expect(created.bodyValues.text.value).toBe('New\n\n-- \nAlice\n\nLe 30/10/2026 à 14:02, Bob a écrit :\n> Budget ?\n>> plus ancien');
-      expect(created.bodyValues.html.value).toContain('<p>New</p>');
-      expect(created.bodyValues.html.value).toContain(quoteHtml);
+      expect(created.bodyValues.text.value).toBe('**New**\n\n-- \nAlice\n\nLe 30/10/2026 à 14:02, Bob a écrit :\n> Budget ?\n>> plus ancien');
+      expect(created.bodyValues.html.value).toContain('<strong>New</strong>');
+      expect(created.bodyValues.html.value.replace(/(<div class="quote") style="[^"]*"/, '$1')).toContain(quoteHtml);
     });
 
     it('does not bring back a signature the draft was made without', async () => {

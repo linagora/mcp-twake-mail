@@ -50,13 +50,13 @@ const LABELS = {
     as: 'As', from: 'From', to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', text: 'Text', attachments: 'Attachments', in_reply_to: 'In reply to',
     email: 'E-mail', emails: 'E-mails', draft: 'Draft', changes: 'Changes', mailbox: 'Folder', label: 'Label', destination: 'Destination', name: 'Name',
     parent: 'Inside', contents: 'Contents', account: 'your account', ref: 'Ref.', footer: 'Accept to do it now, refuse to cancel.', more: 'more',
-    leaves: 'leaves now in your name', signature: 'signature included', none: 'none',
+    leaves: 'leaves now in your name', signature: 'signature included', quoted: 'original message quoted', none: 'none',
   },
   fr: {
     as: 'En tant que', from: 'De', to: 'À', cc: 'Cc', bcc: 'Cci', subject: 'Objet', text: 'Texte', attachments: 'Pièces jointes', in_reply_to: 'En réponse à',
     email: 'E-mail', emails: 'E-mails', draft: 'Brouillon', changes: 'Changements', mailbox: 'Dossier', label: 'Libellé', destination: 'Destination', name: 'Nom',
     parent: 'Dans', contents: 'Contenu', account: 'votre compte', ref: 'Réf.', footer: 'Acceptez pour le faire maintenant, refusez pour annuler.', more: 'de plus',
-    leaves: 'part maintenant en votre nom', signature: 'signature comprise', none: 'aucun',
+    leaves: 'part maintenant en votre nom', signature: 'signature comprise', quoted: "message d'origine cité", none: 'aucun',
   },
 } as const;
 
@@ -171,8 +171,11 @@ export class Approver {
     return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
   }
 
-  /** The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. */
-  message(e: Record<string, unknown>): [Label, string | undefined][] {
+  /**
+   * The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. `quoted` is the original
+   * that the server itself put at the end of the text: long, and known to the user, it is named, not repeated.
+   */
+  message(e: Record<string, unknown>, quoted?: string): [Label, string | undefined][] {
     const values = Object.values((e.bodyValues ?? {}) as Record<string, { value: string }>);
     const textPart = (e.textBody as { partId: string }[] | undefined)?.[0]?.partId;
     const htmlPart = (e.htmlBody as { partId: string }[] | undefined)?.[0]?.partId;
@@ -185,6 +188,7 @@ export class Approver {
     // Only that exact signature is named: any other text after a delimiter, a quoted original included, is shown.
     const signature = this.opts.signature?.replace(/\r\n/g, '\n').trim();
     if (text) text = text.replace(/\r\n/g, '\n');
+    if (text && quoted && text.endsWith(`\n\n${quoted}`)) text = `${text.slice(0, -quoted.length).trimEnd()}\n[${this.label('quoted')}]`;
     const at = text && signature ? text.indexOf(`\n-- \n${signature}`) : -1;
     if (text && signature && at >= 0) {
       text = `${text.slice(0, at).trimEnd()}\n[${this.label('signature')}]${text.slice(at + `\n-- \n${signature}`.length)}`;

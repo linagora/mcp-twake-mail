@@ -11,7 +11,10 @@ import { errorText, type JmapClient } from '../../jmap/client.js';
 import type { Logger } from '../../config/logger.js';
 import type { SignatureContent } from '../../signature/index.js';
 import { approverFor } from '../approval.js';
-import { describeOriginal, replyRecipients, replySubject, threadingHeaders } from './reply.js';
+import { buildDraftBody, inPlainFont, signedHtml, type DraftBody, type DraftBodyInput } from './draft-body.js';
+import { markdownBody } from './markdown-body.js';
+import { quoteOriginal } from './quote.js';
+import { describeOriginal, ORIGINAL_PROPERTIES, replyRecipients, replySubject, threadingHeaders } from './reply.js';
 
 /**
  * Annotations for send operations (not idempotent - each call sends a new email).
@@ -47,13 +50,33 @@ export interface EmailSendingOptions {
 function appendSignature(body: string, signature: string, isHtml: boolean): string {
   if (!signature) return body;
   if (isHtml) {
-    // HTML: use <br> tags and -- separator
-    return `${body}<br/><br/>-- <br/>${signature}`;
+    return signedHtml(body, signature);
   } else {
     // Plain text: RFC-compliant "-- \n" delimiter
     return `${body}\n\n-- \n${signature}`;
   }
 }
+
+/**
+ * The text and HTML versions of an email to send, signed. Without htmlBody, the HTML is made from the text.
+ * textBody/htmlBody instead of bodyStructure, as it's better supported.
+ */
+function versions(body: string | undefined, htmlBody: string | undefined, signature?: SignatureContent, quote?: DraftBodyInput['quote']): Partial<DraftBody> {
+  if (quote || (body && !htmlBody)) return buildDraftBody({ body, htmlBody, signature, quote });
+  const bodyValues: DraftBody['bodyValues'] = {};
+  if (body) bodyValues.text = { value: signature ? appendSignature(body, signature.text, false) : body };
+  if (htmlBody) bodyValues.html = { value: signature ? appendSignature(htmlBody, signature.html, true) : htmlBody };
+  return {
+    bodyValues,
+    ...(body ? { textBody: [{ partId: 'text', type: 'text/plain' }] } : {}),
+    ...(htmlBody ? { htmlBody: [{ partId: 'html', type: 'text/html' }] } : {}),
+  };
+}
+
+/** Said by the tools that send: a model that does not know it signs too, or writes HTML of its own. */
+const HOW_TO_WRITE =
+  'Write body in Markdown: the email leaves formatted (HTML), with this same text for the mail apps that show plain text. ' +
+  'The configured signature is appended automatically: do not add it yourself.';
 
 /**
  * Register email sending MCP tools with the server.
@@ -75,8 +98,7 @@ export function registerEmailSendingTools(
     'send_email',
     {
       title: 'Send Email',
-      description:
-        'Compose and send a new email. Supports plain text and HTML body content.',
+      description: `Compose and send a new email. ${HOW_TO_WRITE}`,
       inputSchema: {
         to: z
           .array(z.string().email())
@@ -85,8 +107,8 @@ export function registerEmailSendingTools(
         cc: z.array(z.string().email()).optional().describe('CC email addresses'),
         bcc: z.array(z.string().email()).optional().describe('BCC email addresses'),
         subject: z.string().describe('Email subject line'),
-        body: z.string().optional().describe('Plain text email body'),
-        htmlBody: z.string().optional().describe('HTML email body'),
+        body: z.string().optional().describe('Text of the email, in Markdown (without signature)'),
+        htmlBody: z.string().optional().describe('HTML version, to replace the one made from body (without signature)'),
         from: z.string().email().optional().describe('Sender email address (uses default if not specified)'),
       },
       annotations: EMAIL_SEND_ANNOTATIONS,
@@ -170,30 +192,7 @@ export function registerEmailSendingTools(
         }
         const draftsMailboxId = draftsMailbox.id;
 
-        // Step 2: Build textBody/htmlBody for better server compatibility
-        // Using textBody/htmlBody instead of bodyStructure as it's better supported
-        let textBody: Array<{ partId: string; type: string }> | undefined;
-        let htmlBodyParts: Array<{ partId: string; type: string }> | undefined;
-        const bodyValues: Record<string, { value: string }> = {};
-
-        if (body) {
-          textBody = [{ partId: 'text', type: 'text/plain' }];
-          // Inject signature into plain text body
-          const finalBody = signatureContent
-            ? appendSignature(body, signatureContent.text, false)
-            : body;
-          bodyValues.text = { value: finalBody };
-        }
-        if (htmlBody) {
-          htmlBodyParts = [{ partId: 'html', type: 'text/html' }];
-          // Inject signature into HTML body
-          const finalHtml = signatureContent
-            ? appendSignature(htmlBody, signatureContent.html, true)
-            : htmlBody;
-          bodyValues.html = { value: finalHtml };
-        }
-
-        // Step 3: Build email object with sender address priority chain
+        // Step 2: Build email object with sender address priority chain
         // Priority: explicit from parameter > defaultFrom config > identity.email
         const senderEmail = from || defaultFrom || identity.email;
         const senderName = identity.name; // Always use identity name
@@ -203,16 +202,8 @@ export function registerEmailSendingTools(
           from: [{ name: senderName, email: senderEmail }],
           to: to.map((email) => ({ email })),
           subject,
-          bodyValues,
+          ...versions(body, htmlBody, signatureContent),
         };
-
-        // Add body parts (server will create multipart/alternative if both present)
-        if (textBody) {
-          emailCreate.textBody = textBody;
-        }
-        if (htmlBodyParts) {
-          emailCreate.htmlBody = htmlBodyParts;
-        }
 
         // Add optional address fields
         if (cc && cc.length > 0) {
@@ -222,7 +213,7 @@ export function registerEmailSendingTools(
           emailCreate.bcc = bcc.map((email) => ({ email }));
         }
 
-        // Step 4: Build onSuccessUpdateEmail for Drafts-to-Sent transition
+        // Step 3: Build onSuccessUpdateEmail for Drafts-to-Sent transition
         const onSuccessUpdate: PatchObject<Email> = {
           'keywords/$draft': null,
         };
@@ -232,7 +223,7 @@ export function registerEmailSendingTools(
           onSuccessUpdate[`mailboxIds/${sentMailboxId}`] = true;
         }
 
-        // Step 5: Create email and submit in single batch
+        // Step 4: Create email and submit in single batch
         const refused = await approverFor(server).gate('send_email', async () => ({ action: 'send_email', details: approverFor(server).message(emailCreate) }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
@@ -249,7 +240,7 @@ export function registerEmailSendingTools(
           }),
         ]);
 
-        // Step 6: Check Email/set response
+        // Step 5: Check Email/set response
         if (!emailResult.ok) {
           logger.error({ error: emailResult.error }, 'JMAP error in Email/set');
           return {
@@ -292,7 +283,7 @@ export function registerEmailSendingTools(
           };
         }
 
-        // Step 7: Check EmailSubmission/set response
+        // Step 6: Check EmailSubmission/set response
         if (!submissionResult.ok) {
           logger.error({ error: submissionResult.error }, 'JMAP error in EmailSubmission/set');
           return {
@@ -384,22 +375,24 @@ export function registerEmailSendingTools(
     {
       title: 'Reply to Email',
       description:
-        'Reply to an existing email with proper threading (In-Reply-To, References headers). Supports reply-all to include all original recipients.',
+        `Reply to an existing email with proper threading (In-Reply-To, References headers). Supports reply-all to include all original recipients. ${HOW_TO_WRITE} ` +
+        'Below it, the original is quoted ("On …, X wrote:").',
       inputSchema: {
         originalEmailId: z.string().describe('ID of the email being replied to'),
-        body: z.string().describe('Plain text reply body'),
-        htmlBody: z.string().optional().describe('HTML reply body'),
+        body: z.string().describe('Text of the reply, in Markdown (without signature or quote)'),
+        htmlBody: z.string().optional().describe('HTML version, to replace the one made from body (without signature or quote)'),
         replyAll: z
           .boolean()
           .default(false)
           .describe('If true, reply to all original recipients'),
+        quote: z.boolean().default(true).describe('Quote the original below the signature (default true)'),
         from: z.string().email().optional().describe('Sender email address (uses default if not specified)'),
       },
       annotations: EMAIL_SEND_ANNOTATIONS,
     },
-    async ({ originalEmailId, body, htmlBody, replyAll, from }) => {
+    async ({ originalEmailId, body, htmlBody, replyAll, quote, from }) => {
       logger.debug(
-        { originalEmailId, hasBody: !!body, hasHtmlBody: !!htmlBody, replyAll, from },
+        { originalEmailId, hasBody: !!body, hasHtmlBody: !!htmlBody, replyAll, quote, from },
         'reply_email called'
       );
 
@@ -414,7 +407,9 @@ export function registerEmailSendingTools(
           b.call('Email/get', {
             accountId,
             ids: [originalEmailId],
-            properties: ['messageId', 'references', 'subject', 'from', 'to', 'cc', 'replyTo'],
+            properties: [...ORIGINAL_PROPERTIES, 'textBody', 'htmlBody', 'bodyValues'],
+            fetchTextBodyValues: true,
+            fetchHTMLBodyValues: true,
           }),
         ]);
 
@@ -533,32 +528,12 @@ export function registerEmailSendingTools(
         }
         const { to: toAddresses, cc: ccAddresses } = recipients;
 
-        // Step 5: Build textBody/htmlBody for better server compatibility
-        let textBody: Array<{ partId: string; type: string }> | undefined;
-        let htmlBodyParts: Array<{ partId: string; type: string }> | undefined;
-        const bodyValues: Record<string, { value: string }> = {};
-
-        if (body) {
-          textBody = [{ partId: 'text', type: 'text/plain' }];
-          // Inject signature into plain text body
-          const finalBody = signatureContent
-            ? appendSignature(body, signatureContent.text, false)
-            : body;
-          bodyValues.text = { value: finalBody };
-        }
-        if (htmlBody) {
-          htmlBodyParts = [{ partId: 'html', type: 'text/html' }];
-          // Inject signature into HTML body
-          const finalHtml = signatureContent
-            ? appendSignature(htmlBody, signatureContent.html, true)
-            : htmlBody;
-          bodyValues.html = { value: finalHtml };
-        }
-
-        // Step 6: Build email object with sender address priority chain
+        // Step 5: Build email object with sender address priority chain
         // Priority: explicit from parameter > defaultFrom config > identity.email
         const senderEmail = from || defaultFrom || identity.email;
         const senderName = identity.name; // Always use identity name
+        const { language, timeZone } = approverFor(server).opts;
+        const quoted = quote === false ? undefined : quoteOriginal(original, { language, timeZone });
 
         const emailCreate: Record<string, unknown> = {
           mailboxIds: { [draftsMailboxId]: true },
@@ -567,23 +542,15 @@ export function registerEmailSendingTools(
           subject,
           inReplyTo,
           references,
-          bodyValues,
+          ...versions(body, htmlBody, signatureContent, quoted),
         };
-
-        // Add body parts (server will create multipart/alternative if both present)
-        if (textBody) {
-          emailCreate.textBody = textBody;
-        }
-        if (htmlBodyParts) {
-          emailCreate.htmlBody = htmlBodyParts;
-        }
 
         // Add cc if non-empty
         if (ccAddresses.length > 0) {
           emailCreate.cc = ccAddresses;
         }
 
-        // Step 7: Build onSuccessUpdateEmail for Drafts-to-Sent transition
+        // Step 6: Build onSuccessUpdateEmail for Drafts-to-Sent transition
         const onSuccessUpdate: PatchObject<Email> = {
           'keywords/$draft': null,
         };
@@ -593,8 +560,8 @@ export function registerEmailSendingTools(
           onSuccessUpdate[`mailboxIds/${sentMailboxId}`] = true;
         }
 
-        // Step 8: Create email and submit in single batch
-        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate)] }));
+        // Step 7: Create email and submit in single batch
+        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, quoted?.text)] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { reply: asEmailCreate(emailCreate) } }),
@@ -610,7 +577,7 @@ export function registerEmailSendingTools(
           }),
         ]);
 
-        // Step 9: Check Email/set response
+        // Step 8: Check Email/set response
         if (!emailResult.ok) {
           logger.error({ error: emailResult.error }, 'JMAP error in Email/set for reply');
           return {
@@ -653,7 +620,7 @@ export function registerEmailSendingTools(
           };
         }
 
-        // Step 10: Check EmailSubmission/set response
+        // Step 9: Check EmailSubmission/set response
         if (!submissionResult.ok) {
           logger.error({ error: submissionResult.error }, 'JMAP error in EmailSubmission/set for reply');
           return {
@@ -760,8 +727,8 @@ export function registerEmailSendingTools(
           .describe('Recipient email addresses (at least one required)'),
         cc: z.array(z.string().email()).optional().describe('CC email addresses'),
         bcc: z.array(z.string().email()).optional().describe('BCC email addresses'),
-        note: z.string().optional().describe('Personal note to include above the forwarded content'),
-        htmlNote: z.string().optional().describe('HTML version of the personal note'),
+        note: z.string().optional().describe('Personal note to include above the forwarded content, in Markdown'),
+        htmlNote: z.string().optional().describe('HTML version of the personal note, to replace the one made from note'),
         from: z.string().email().optional().describe('Sender email address (uses default if not specified)'),
       },
       annotations: EMAIL_SEND_ANNOTATIONS,
@@ -932,7 +899,7 @@ To: ${escapeHtml(originalToStr)}</p>
 ${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')}</p>`}
 </div>`;
 
-        let htmlBodyContent = htmlNote ? `<div>${htmlNote}</div><br/>` : (note ? `<p>${escapeHtml(note).replace(/\n/g, '<br/>')}</p><br/>` : '');
+        let htmlBodyContent = htmlNote ? `<div>${htmlNote}</div><br/>` : (note ? `${markdownBody(note)}\n` : '');
         htmlBodyContent += htmlForwardHeader;
 
         // Step 5: Apply signature if configured
@@ -940,6 +907,7 @@ ${originalHtmlBody || `<p>${escapeHtml(originalTextBody).replace(/\n/g, '<br/>')
           plainTextBody = appendSignature(plainTextBody, signatureContent.text, false);
           htmlBodyContent = appendSignature(htmlBodyContent, signatureContent.html, true);
         }
+        if (!htmlNote) htmlBodyContent = inPlainFont(htmlBodyContent); // the original keeps the fonts it has
 
         // Step 6: Build email object with sender address priority chain
         // Priority: explicit from parameter > defaultFrom config > identity.email
