@@ -45,7 +45,7 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 
 ## Features
 
-### 33 MCP tools
+### 34 MCP tools
 
 | Category | Tools |
 |---|---|
@@ -56,7 +56,7 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 | Batch (up to 50 emails) | `batch_mark_read`, `batch_mark_unread`, `batch_move`, `batch_add_label`, `batch_remove_label`, `batch_delete` ⚠️ |
 | Mailboxes | `list_mailboxes`, `get_mailbox`, `create_mailbox`, `rename_mailbox`, `set_mailbox_subscription`, `delete_mailbox` ⚠️ |
 | Delete ⚠️ | `delete_email` |
-| Attachments | `get_attachments`, `download_attachment` |
+| Attachments | `get_attachments`, `get_attachment_files`, `download_attachment` |
 | Approval | `approve_batch` (one approval for a series of writes, see [below](#approving-a-series-of-writes-at-once)) |
 
 ⚠️ = sends mail on your behalf or deletes data. Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`).
@@ -70,6 +70,7 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 - **Formatted e-mails**: the assistant writes `body` in Markdown (bold, lists, tables, links, quotes, code), and the e-mail leaves as `multipart/alternative`: that text, and an HTML version made from it, for drafts, sent e-mails, replies and the note of a forward. What is not Markdown stays as typed: line breaks, `5*3*2`, `\\server\share`, HTML tags; an image becomes a link. `htmlBody` replaces the HTML version. A draft opens in Twake Mail as if it had been written there: its empty lines stay, and its signature and quote are the ones its composer knows.
 - **Threaded drafts**: `create_draft` threads replies with `replyToEmailId` (the e-mail answered) or `inReplyTo` (its Message-ID, which `get_email` returns as `messageId`), filling the `In-Reply-To` and `References` headers.
 - **Replies**: `reply_draft` prepares an answer without sending it, and `reply_email` sends it: `Re:` subject, threading headers, recipients of the original (reply-all optional), your signature, then the quoted original ("On …, X wrote:", in French with `USER_LANGUAGE=fr`), which `quote: false` leaves out.
+- **Attachments to read**: `get_attachment_files` gives the files of an e-mail, or those asked for, to the MCP client as embedded resources: nothing is written to the disk, so there is nothing to approve, and a client that keeps such files can open a PDF or a spreadsheet. One answer holds 5 MiB of files at most; a file left out is named with the reason, and the others still come. `download_attachment` with `save: true` saves one on this computer, whatever its size, once you approve it.
 - **Attachments on drafts**: `create_draft`, `reply_draft` and `update_draft` attach files taken from the upload folder only (`JMAP_UPLOAD_DIR`); a path outside it, also through a symbolic link, is refused, and the approval prompt lists each file with its size.
 - **Signatures**: drafts and sent e-mails carry the signature set in Twake Mail for the address that sends. One that starts with closing words and a `--` line of its own is taken from below that line: the server adds the delimiter, and the assistant writes the closing words. A Markdown file (`JMAP_SIGNATURE_PATH`), when there is one, takes its place.
 - **Labels of Twake Mail**: `add_label` and `remove_label`, alone or in batches, take the name of a label as Twake Mail shows it. Only the label changes: the e-mail stays in its folder, read or not. A name that no label has is refused with the ones there are, since only you make one. `get_email`, `search_emails`, `get_thread_emails` and `get_email_labels` give the labels of each e-mail. `mailboxId` instead of `label` puts an e-mail in one more folder.

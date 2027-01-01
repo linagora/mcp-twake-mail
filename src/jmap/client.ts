@@ -210,9 +210,16 @@ export async function uploadBlob(
 
 /**
  * Download a blob (an attachment) of the mail account.
+ * @param signal Stops the download, on top of its own timeout
  * @throws JMAPError if the server has no download URL or refuses the download
  */
-export async function downloadBlob(client: JmapClient, blobId: string, name?: string, type?: string): Promise<ArrayBuffer> {
+export async function downloadBlob(
+  client: JmapClient,
+  blobId: string,
+  name?: string,
+  type?: string,
+  signal?: AbortSignal
+): Promise<ArrayBuffer> {
   const session = await client.getSession();
   if (!session.downloadUrl) {
     throw new JMAPError(
@@ -222,12 +229,15 @@ export async function downloadBlob(client: JmapClient, blobId: string, name?: st
     );
   }
   try {
-    const blob = await client.download({
-      accountId: client.getPrimaryAccountId(),
-      blobId,
-      name: name || 'attachment',
-      type: type || 'application/octet-stream',
-    });
+    const blob = await client.download(
+      {
+        accountId: client.getPrimaryAccountId(),
+        blobId,
+        name: name || 'attachment',
+        type: type || 'application/octet-stream',
+      },
+      { signal }
+    );
     return await blob.arrayBuffer();
   } catch (error) {
     throw toJMAPError(error);

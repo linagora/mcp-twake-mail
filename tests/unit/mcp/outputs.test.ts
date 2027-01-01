@@ -145,13 +145,16 @@ async function connect() {
   const client = new Client({ name: 'c', version: '0' }, { capabilities: { elicitation: { form: {} } } });
   client.setRequestHandler(ElicitRequestSchema, async () => ({ action: 'accept', content: {} }));
   await Promise.all([server.connect(a), client.connect(b)]);
+  /** All that the client receives, checked against the schema of MCP */
+  const receive = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+    if (result.isError) throw new Error(`${name}: ${result.content[0].text}`);
+    return result;
+  };
   return {
+    receive,
     /** The text the model receives */
-    async call(name: string, args: Record<string, unknown> = {}): Promise<string> {
-      const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: Array<{ text: string }> };
-      if (result.isError) throw new Error(`${name}: ${result.content[0].text}`);
-      return result.content[0].text;
-    },
+    call: async (name: string, args?: Record<string, unknown>): Promise<string> => (await receive(name, args)).content[0].text,
     /** The arguments of each call of a JMAP method the server received */
     asked: (method: string) => jmap.request.mock.calls.flatMap(([calls]) => calls).filter(([name]) => name === method).map(([, args]) => args),
   };
@@ -260,6 +263,21 @@ describe('search_emails', () => {
     const page = JSON.parse(await call('search_emails', { limit: 1, position: 1 }));
     expect(page).toMatchObject({ position: 1, returned: 1, hasMore: false });
     expect(page.emails.map((mail: { id: string }) => mail.id)).toEqual(['e2']);
+  });
+});
+
+describe('get_attachment_files', () => {
+  it('sends a file as an embedded resource, next to the list the model reads', async () => {
+    const { receive } = await connect();
+    expect(await receive('get_attachment_files', { emailId: 'e1' })).toEqual({
+      content: [
+        {
+          type: 'text',
+          text: '{"emailId":"e1","files":[{"blobId":"att1","name":"budget.pdf","type":"application/pdf","size":10}],"leftOut":[]}',
+        },
+        { type: 'resource', resource: { uri: 'twake-mail://attachments/att1/budget.pdf', mimeType: 'application/pdf', blob: 'AAAAAAAAAAAAAA==' } },
+      ],
+    });
   });
 });
 
