@@ -4,6 +4,9 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+### Added
+- `get_attachment_files` gives the files attached to an e-mail, to read them: an assistant had the small ones as base64 in a text, which it can hardly open, and the others only once saved on this computer. They go to the MCP client as embedded resources, whole, after a list of their names, types and sizes; nothing is written to the disk, and there is nothing to approve. `blobIds` asks for some of them; without it, every attachment comes, except the images shown in the text. One answer holds 5 MiB of files at most: a file left out is named with the reason, and the others still come. A file of another e-mail is refused.
+
 ## [7.3.1] - 2026-12-31
 
 ### Security

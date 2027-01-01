@@ -1,11 +1,12 @@
 /**
- * Tests for attachment MCP tool - get_attachments.
+ * Tests for attachment MCP tools - get_attachments, get_attachment_files, download_attachment.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -15,13 +16,13 @@ import { tmpdir } from 'os';
 import { basename, join } from 'path';
 import { registerAttachmentTools, isInlineAttachment } from './attachment.js';
 import { setApprover } from '../approval.js';
-import { fakeJmap, type FakeJmap } from '../../jmap/__tests__/fake-jmap.js';
+import { fakeJmap, httpError, type FakeJmap } from '../../jmap/__tests__/fake-jmap.js';
 import type { Logger } from '../../config/logger.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 // Mock types
 type ToolHandler = (args: Record<string, unknown>) => Promise<{
-  content: Array<{ type: string; text: string }>;
+  content: Array<{ type: string; text: string; resource?: { uri: string; mimeType: string; blob: string } }>;
   isError?: boolean;
 }>;
 
@@ -385,6 +386,250 @@ describe('registerAttachmentTools', () => {
     });
   });
 
+  describe('get_attachment_files', () => {
+    const MIB = 1024 * 1024;
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    const base64 = (text: string) => Buffer.from(text).toString('base64');
+    /** What the mail server holds, by blobId */
+    let blobs: Record<string, Uint8Array<ArrayBuffer>>;
+
+    /** An attachment as the mail server lists it, which holds `text` */
+    const attached = (blobId: string, name: string | null, text = blobId, rest: Record<string, unknown> = {}) => {
+      blobs[encodeURIComponent(blobId)] = bytes(text);
+      return { blobId, name, type: 'application/pdf', size: bytes(text).length, disposition: 'attachment', cid: null, ...rest };
+    };
+    const mailHolds = (...attachments: Array<Record<string, unknown>>) =>
+      jmap.request.mockResolvedValue({
+        methodResponses: [['Email/get', { accountId: 'account-1', list: [{ id: 'email-1', attachments }] }, 'c0']],
+      });
+    const blobOf = (url: string) => url.split('/')[5];
+    /** The blobId of each file downloaded, in order */
+    const downloaded = () => jmap.download.mock.calls.map(([url]) => blobOf(url));
+
+    const getFiles = async (args: Record<string, unknown> = {}) => {
+      const result = await registeredTools.get('get_attachment_files')!({ emailId: 'email-1', ...args });
+      const [list, ...files] = result.content;
+      return { result, text: list.text, files: files.map((file) => file.resource!) };
+    };
+
+    beforeEach(() => {
+      blobs = {};
+      jmap.download.mockImplementation((url) => blobs[blobOf(url)] ?? httpError(500, 'Server Error'));
+    });
+
+    it('gives each file whole, after a list that names them without their bytes', async () => {
+      mailHolds(attached('b1', 'CV.pdf', '%PDF-1.7 Jane DOE'), attached('b2', 'notes.txt', 'Budget 2027', { type: 'text/plain' }));
+
+      const { result, text, files } = await getFiles();
+
+      expect(JSON.parse(text)).toEqual({
+        emailId: 'email-1',
+        files: [
+          { blobId: 'b1', name: 'CV.pdf', type: 'application/pdf', size: 17 },
+          { blobId: 'b2', name: 'notes.txt', type: 'text/plain', size: 11 },
+        ],
+        leftOut: [],
+      });
+      expect(result.content.slice(1)).toEqual([
+        { type: 'resource', resource: { uri: 'twake-mail://attachments/b1/CV.pdf', mimeType: 'application/pdf', blob: base64('%PDF-1.7 Jane DOE') } },
+        { type: 'resource', resource: { uri: 'twake-mail://attachments/b2/notes.txt', mimeType: 'text/plain', blob: base64('Budget 2027') } },
+      ]);
+      expect(result.isError).toBeFalsy();
+      expect(result).not.toHaveProperty('structuredContent');
+      for (const { blob } of files) expect(text).not.toContain(blob);
+    });
+
+    it('gives only the files asked for', async () => {
+      mailHolds(attached('b1', 'CV.pdf'), attached('b2', 'letter.pdf'), attached('b3', 'photo.pdf'));
+
+      const { text } = await getFiles({ blobIds: ['b3', 'b1'] });
+
+      expect(JSON.parse(text).files.map((file: { name: string }) => file.name)).toEqual(['CV.pdf', 'photo.pdf']);
+      expect(JSON.parse(text).leftOut).toEqual([]);
+      expect(downloaded()).toEqual(['b1', 'b3']);
+    });
+
+    it('takes an empty list of files as none given', async () => {
+      mailHolds(attached('b1', 'CV.pdf'));
+
+      expect((await getFiles({ blobIds: [] })).files).toHaveLength(1);
+    });
+
+    it('refuses a file that is not in this email, and downloads nothing', async () => {
+      mailHolds(attached('b1', 'CV.pdf'));
+
+      const { result, text } = await getFiles({ blobIds: ['b1', 'other'] });
+
+      expect(result.isError).toBe(true);
+      expect(result.content).toHaveLength(1);
+      expect(text).toBe('Not attached to this email: other. Its attachments: b1 (CV.pdf).');
+      expect(jmap.download).not.toHaveBeenCalled();
+    });
+
+    it('leaves out an image shown in the text, unless it is asked for', async () => {
+      mailHolds(attached('b1', 'CV.pdf'), attached('b2', 'logo.png', 'logo', { type: 'image/png', disposition: 'inline', cid: 'logo@example.com' }));
+
+      const { text, files } = await getFiles();
+
+      expect(files.map(({ uri }) => uri)).toEqual(['twake-mail://attachments/b1/CV.pdf']);
+      expect(JSON.parse(text).leftOut).toEqual([
+        { blobId: 'b2', name: 'logo.png', type: 'image/png', size: 4, reason: 'an image shown in the text of the email: give its blobId to get it' },
+      ]);
+      expect((await getFiles({ blobIds: ['b2'] })).files.map(({ uri }) => uri)).toEqual(['twake-mail://attachments/b2/logo.png']);
+    });
+
+    it('gives a document that the mail app of the sender put in the text', async () => {
+      mailHolds(attached('b1', 'CV.pdf', 'CV', { disposition: 'inline', cid: 'cv@example.com' }));
+
+      expect((await getFiles()).files).toHaveLength(1);
+    });
+
+    it.each([
+      ['CV été #1 (100 %).pdf', 'CV été #1 (100 %).pdf'],
+      ['../../etc/passwd', 'passwd'],
+      ['a\nb.pdf', 'a_b.pdf'],
+      // half of a character, which no address can hold
+      ['a\ud800b.pdf', 'a_b.pdf'],
+      ['..', 'attachment'],
+      [null, 'attachment'],
+    ])('names a file %j after the email: %j, the last part of its address', async (name, expected) => {
+      mailHolds(attached('a/b', name));
+
+      const { text, files } = await getFiles();
+
+      expect(JSON.parse(text).files[0].name).toBe(expected);
+      const address = files[0].uri.replace('twake-mail://attachments/', '');
+      expect(address.split('/').map(decodeURIComponent)).toEqual(['a/b', expected]);
+      expect(address).not.toMatch(/[\s#?]/);
+    });
+
+    it('leaves out a file over 5 MiB without downloading it, and gives the others', async () => {
+      mailHolds(attached('b1', 'plans.pdf', 'b1', { size: 5 * MIB + 1 }), attached('b2', 'CV.pdf'));
+
+      const { result, text } = await getFiles();
+
+      expect(JSON.parse(text)).toMatchObject({
+        files: [{ name: 'CV.pdf' }],
+        leftOut: [{ name: 'plans.pdf', size: 5 * MIB + 1, reason: 'larger than 5 MiB, the most this tool gives' }],
+      });
+      expect(result.isError).toBeFalsy();
+      expect(downloaded()).toEqual(['b2']);
+    });
+
+    it('gives 5 MiB of files at most in one answer, and says to ask again for the rest', async () => {
+      const half = 'x'.repeat(2.5 * MIB);
+      mailHolds(attached('b1', 'b1.pdf', half), attached('b2', 'b2.pdf', half), attached('b3', 'b3.pdf', half), attached('b4', 'b4.pdf', ''));
+
+      const { text, files } = await getFiles();
+
+      expect(JSON.parse(text).files.map((file: { blobId: string }) => file.blobId)).toEqual(['b1', 'b2', 'b4']);
+      expect(JSON.parse(text).leftOut).toMatchObject([
+        { blobId: 'b3', reason: 'no room left in this answer, of 5 MiB at most: ask for it in another call, with its blobId' },
+      ]);
+      expect(files.reduce((total, { blob }) => total + Buffer.byteLength(blob, 'base64'), 0)).toBe(5 * MIB);
+      expect((await getFiles({ blobIds: ['b3'] })).files).toHaveLength(1);
+    });
+
+    it('goes by the size a file has, not only by the one announced', async () => {
+      mailHolds(attached('b1', 'plans.pdf', 'x'.repeat(5 * MIB + 1), { size: 10 }), attached('b2', 'CV.pdf', 'CV', { size: 10 }));
+
+      const { text, files } = await getFiles();
+
+      expect(files).toHaveLength(1);
+      expect(JSON.parse(text)).toMatchObject({
+        files: [{ name: 'CV.pdf', size: 2 }],
+        leftOut: [{ name: 'plans.pdf', size: 5 * MIB + 1, reason: 'larger than 5 MiB, the most this tool gives' }],
+      });
+    });
+
+    it('gives the others when a file cannot be downloaded', async () => {
+      mailHolds(attached('b1', 'CV.pdf'), attached('b2', 'letter.pdf'));
+      delete blobs.b1;
+
+      const { result, text } = await getFiles();
+
+      expect(JSON.parse(text)).toMatchObject({
+        files: [{ name: 'letter.pdf' }],
+        leftOut: [{ name: 'CV.pdf', reason: 'could not be downloaded: HTTP 500: Server Error' }],
+      });
+      expect(result.isError).toBeFalsy();
+    });
+
+    it('fails when no file could be downloaded, and still says why', async () => {
+      mailHolds(attached('b1', 'CV.pdf'));
+      delete blobs.b1;
+
+      const { result, text } = await getFiles();
+
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(text).leftOut).toMatchObject([{ name: 'CV.pdf', reason: 'could not be downloaded: HTTP 500: Server Error' }]);
+    });
+
+    it('answers before the client stops waiting, with the files it has', async () => {
+      const clock = new AbortController();
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => (ms === 45_000 ? clock.signal : timeout(ms)));
+      mailHolds(attached('b1', 'b1.pdf'), attached('b2', 'b2.pdf'), attached('b3', 'b3.pdf'));
+      jmap.download.mockImplementation((url) => {
+        if (blobOf(url) !== 'b2') return blobs[blobOf(url)];
+        clock.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+        throw clock.signal.reason;
+      });
+
+      const { result, text } = await getFiles();
+      spy.mockRestore();
+
+      const reason = 'no time left in this call: ask for it in another one, with its blobId';
+      expect(JSON.parse(text)).toMatchObject({ files: [{ blobId: 'b1' }], leftOut: [{ blobId: 'b2', reason }, { blobId: 'b3', reason }] });
+      expect(result.isError).toBeFalsy();
+      expect(downloaded()).toEqual(['b1', 'b2']);
+    });
+
+    it('says that an email holds no file', async () => {
+      mailHolds();
+
+      const { result, text } = await getFiles();
+
+      expect(result.isError).toBeFalsy();
+      expect(JSON.parse(text)).toEqual({ emailId: 'email-1', files: [], leftOut: [] });
+    });
+
+    it('says that there is no such email', async () => {
+      jmap.request.mockResolvedValue({ methodResponses: [['Email/get', { list: [], notFound: ['email-1'] }, 'c0']] });
+
+      const { result, text } = await getFiles();
+
+      expect(result.isError).toBe(true);
+      expect(text).toBe('Email not found: email-1');
+    });
+
+    it('says what the mail server refused', async () => {
+      jmap.request.mockResolvedValue({ methodResponses: [['error', { type: 'serverFail', description: 'Try later' }, 'c0']] });
+
+      const { result, text } = await getFiles();
+
+      expect(result.isError).toBe(true);
+      expect(text).toBe('Failed to retrieve attachments: Try later');
+    });
+
+    it('declares that it only reads, and writes nothing to the disk', async () => {
+      const calls = vi.mocked(mockServer.registerTool).mock.calls as unknown as Array<[string, { annotations: Record<string, boolean> }]>;
+      const previousHome = process.env.HOME;
+      const home = mkdtempSync(join(tmpdir(), 'attachment-files-'));
+      process.env.HOME = home;
+      mailHolds(attached('b1', 'CV.pdf', 'x'.repeat(MIB)));
+
+      const { files } = await getFiles();
+      process.env.HOME = previousHome;
+      const written = readdirSync(home);
+      rmSync(home, { recursive: true, force: true });
+
+      expect(calls.find(([name]) => name === 'get_attachment_files')![1].annotations.readOnlyHint).toBe(true);
+      expect(files).toHaveLength(1);
+      expect(written).toEqual([]);
+    });
+  });
+
   describe('download_attachment', () => {
     const previousHome = process.env.HOME;
     const size = 800 * 1024;
@@ -517,10 +762,8 @@ describe('registerAttachmentTools', () => {
   });
 
   describe('tool registration', () => {
-    it('registers get_attachments tool', () => {
-      expect(registeredTools.has('get_attachments')).toBe(true);
-      expect(registeredTools.has('download_attachment')).toBe(true);
-      expect(registeredTools.size).toBe(2);
+    it('registers the attachment tools', () => {
+      expect([...registeredTools.keys()]).toEqual(['get_attachments', 'get_attachment_files', 'download_attachment']);
     });
   });
 });
