@@ -95,18 +95,27 @@ async function fakeJmap() {
   return { jmap: server.client, writes, made };
 }
 
-async function connect(answer: 'accept' | 'decline' | 'cancel', opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string } = {}) {
+type Fields = Record<string, { title: string; description?: string }>;
+
+/** `no`: the fields the user turns to no, by their title. */
+async function connect(
+  answer: 'accept' | 'decline' | 'cancel',
+  opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string; client?: string; no?: string[] } = {}
+) {
   const { jmap, writes, made } = await fakeJmap();
   const server = new McpServer({ name: 't', version: '0' });
   setApprover(server, { mode: opts.mode ?? 'elicit', language: 'fr', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris', exempt: opts.exempt });
   registerAllTools(server, jmap, logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } }, { uploadDir: opts.uploadDir });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const prompts: string[] = [];
-  const client = new Client({ name: 'c', version: '0' }, { capabilities: opts.elicitation === false ? {} : { elicitation: { form: {} } } });
+  const fields: [title: string, line?: string][][] = [];
+  const client = new Client({ name: opts.client ?? 'c', version: '0' }, { capabilities: opts.elicitation === false ? {} : { elicitation: { form: {} } } });
   if (opts.elicitation !== false) {
     client.setRequestHandler(ElicitRequestSchema, async (req) => {
+      const properties = Object.entries((req.params as { requestedSchema: { properties: Fields } }).requestedSchema.properties);
       prompts.push(req.params.message);
-      return answer === 'accept' ? { action: answer, content: {} } : { action: answer };
+      fields.push(properties.map(([, { title, description }]) => [title, description?.replaceAll('\u00a0', ' ')]));
+      return answer === 'accept' ? { action: answer, content: Object.fromEntries(properties.map(([name, { title }]) => [name, !opts.no?.includes(title)])) } : { action: answer };
     });
   }
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -114,7 +123,7 @@ async function connect(answer: 'accept' | 'decline' | 'cancel', opts: { elicitat
     const r: any = await client.callTool({ name, arguments: args });
     return { error: r.isError === true, text: r.content[0].text as string };
   };
-  return { call, writes, prompts, client, made };
+  return { call, writes, prompts, fields, client, made };
 }
 
 const WRITES: [string, Record<string, unknown>][] = [
@@ -462,6 +471,80 @@ describe('prior approval of writes', () => {
     await t.call('get_thread_emails', { threadId: 't1' });
     expect(t.prompts).toEqual([]);
     expect(t.writes).toEqual([]);
+  });
+
+  describe('in Claude Code, which shows four lines of a request and one of each field', () => {
+    const client = 'claude-code';
+    const head = (prompt: string) => prompt.replaceAll('\u00a0', ' ').split('\n');
+
+    it.each(WRITES)('%s is asked on lines shown whole, and acts only if none is turned to no (%o)', async (tool, args) => {
+      const ok = await connect('accept', { client });
+      const r = await ok.call(tool, args);
+      expect(r.error, r.text).toBe(false);
+      expect(ok.writes.length).toBeGreaterThan(0);
+      expect(ok.prompts).toHaveLength(1);
+      const lines = head(ok.prompts[0]);
+      expect(lines.slice(0, 2)).toEqual([expect.stringMatching(/^Twake Mail : ./), 'En tant que : alice.martin@example.com (votre compte)']);
+      expect(lines.length).toBeLessThanOrEqual(4);
+      for (const line of [...lines, ...ok.fields[0].flat()]) expect(line!.length).toBeLessThanOrEqual(96);
+      for (const [title] of ok.fields[0]) {
+        const no = await connect('accept', { client, no: [title] });
+        expect((await no.call(tool, args)).text).toMatch(/^Not done: the user refused this action/);
+        expect(no.writes).toEqual([]);
+      }
+    });
+
+    it('shows all of what the agent wrote', async () => {
+      const t = await connect('accept', { client });
+      const body = `Bonjour,\n\n${'Voici le détail demandé. '.repeat(6)}\nAlice`;
+      await t.call('send_email', { to: ['bob.durand@example.com'], cc: ['chloe.petit@example.com'], subject: 'Budget', body });
+      expect(head(t.prompts[0])).toEqual([
+        'Twake Mail : Envoyer un e-mail',
+        'En tant que : alice.martin@example.com (votre compte)',
+        'À : bob.durand@example.com',
+        'Cc : chloe.petit@example.com',
+      ]);
+      expect(t.fields[0]).toEqual([
+        ['Objet', 'Budget'],
+        ['Texte 1/3', 'Bonjour, ↵ Voici le détail demandé. Voici le détail demandé. Voici le'],
+        ['Texte 2/3', 'détail demandé. Voici le détail demandé. Voici le détail demandé. Voici le'],
+        ['Texte 3/3', 'détail demandé. ↵ Alice ↵ [signature comprise]'],
+      ]);
+    });
+
+    it('names the original of a reply or a forward, and repeats none of it', async () => {
+      const t = await connect('accept', { client });
+      await t.call('reply_email', { originalEmailId: 'e1', body: 'OK.' });
+      await t.call('reply_draft', { originalEmailId: 'e1', body: 'OK.' });
+      await t.call('forward_email', { originalEmailId: 'e1', to: ['chloe.petit@example.com'] });
+      await t.call('move_email', { emailId: 'e1', targetMailboxId: 'mb-proj' });
+      const as = 'En tant que : alice.martin@example.com (votre compte)';
+      expect(t.prompts.map(head)).toEqual([
+        ['Twake Mail : Envoyer une réponse', as, 'En réponse à : Bob DURAND <bob.durand@example.com> · Budget 2027', 'À : Bob DURAND <bob.durand@example.com>'],
+        ['Twake Mail : Créer un brouillon de réponse (non envoyé)', as, 'En réponse à : Bob DURAND <bob.durand@example.com> · Budget 2027', 'À : Bob DURAND <bob.durand@example.com>'],
+        ['Twake Mail : Transférer un e-mail', as, 'E-mail : Bob DURAND <bob.durand@example.com> · Budget 2027', 'À : chloe.petit@example.com'],
+        ['Twake Mail : Déplacer un e-mail', as, 'E-mail : Bob DURAND <bob.durand@example.com> · 2026-10-30 14:02 · Budget 2027', 'Destination : Inbox / Projets'],
+      ]);
+      expect(t.fields).toEqual([
+        [['Texte', "OK. ↵ [signature comprise] ↵ [message d'origine cité]"]],
+        [['Texte', "OK. ↵ [signature comprise] ↵ [message d'origine cité]"]],
+        [['Texte', "[message d'origine cité] ↵ [signature comprise]"]],
+        [],
+      ]);
+    });
+
+    it('gives the sender of an e-mail when it is not the account', async () => {
+      const t = await connect('accept', { client });
+      await t.call('send_draft', { draftId: 'draft-1' });
+      expect(head(t.prompts[0])).toContain('De : Bob DURAND <bob.durand@example.com>');
+    });
+
+    it('asks one thing with no field as others do, and says no answer is none', async () => {
+      const t = await connect('cancel', { client });
+      expect((await t.call('mark_as_read', { emailId: 'e1' })).text).toMatch(/^Not done: no answer/);
+      expect(t.fields).toEqual([[]]);
+      expect(t.writes).toEqual([]);
+    });
   });
 });
 

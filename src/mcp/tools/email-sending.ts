@@ -565,7 +565,7 @@ export function registerEmailSendingTools(
         }
 
         // Step 7: Create email and submit in single batch
-        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature, quoted })] }));
+        const refused = await approverFor(server).gate('reply_email', async () => ({ action: 'reply_email', details: [['in_reply_to', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature, quoted, about: original.subject ?? '' })] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { reply: asEmailCreate(emailCreate) } }),
@@ -970,7 +970,7 @@ ${asBlock(originalHtmlBody) || `<p>${escapeHtml(originalTextBody).replace(/\n/g,
         }
 
         // Step 8: Create email and submit in single batch
-        const refused = await approverFor(server).gate('forward_email', async () => ({ action: 'forward_email', details: [['email', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature, quoted: { text: textForwarded, html: htmlForwardHeader }, quotedInText: true })] }));
+        const refused = await approverFor(server).gate('forward_email', async () => ({ action: 'forward_email', details: [['email', describeOriginal(original)], ...approverFor(server).message(emailCreate, { signature, quoted: { text: textForwarded, html: htmlForwardHeader }, quotedInText: true, about: original.subject ?? '' })] }));
         if (refused) return refused;
         const [emailResult, submissionResult] = await jmapClient.requestSettled((b) => [
           b.call('Email/set', { accountId, create: { forward: asEmailCreate(emailCreate) } }),

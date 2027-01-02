@@ -1,11 +1,17 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Action } from './form.js';
 
 /**
- * What the approval gate does inside a batch. In a capture (approve_batch describing a planned call) it notes the
- * approval text and stops the tool before anything is written; for a call the user approved in a batch it lets the
+ * What the approval gate does inside a batch. In a capture (approve_batch describing a planned call) it notes what the
+ * call would do and stops the tool before anything is written; for a call the user approved in a batch it lets the
  * first request through when its text is the one approved. Everywhere else it asks, as before.
  */
 export const BATCH_REF = 'batch';
+
+/** A write, as the gate describes it: what a list shows of it, and the whole text of its approval, compared again when the call is made. */
+export interface Described extends Action {
+  text: string;
+}
 
 export class BatchCapture extends Error {
   constructor() {
@@ -14,7 +20,7 @@ export class BatchCapture extends Error {
   }
 }
 
-type Context = { mode: 'capture'; message?: string } | { mode: 'preapproved'; expected: string; asked: boolean; used: boolean };
+type Context = { mode: 'capture'; described?: Described } | { mode: 'preapproved'; expected: string; asked: boolean; used: boolean };
 
 const store = new AsyncLocalStorage<Context>();
 
@@ -23,29 +29,31 @@ export function batchMode(): 'capture' | 'preapproved' | undefined {
   return store.getStore()?.mode;
 }
 
-export function batchHook(describe: () => string): 'approved' | 'ask' {
+export function batchHook(describe: () => Described): 'approved' | 'ask' {
   const context = store.getStore();
   if (!context) return 'ask';
   if (context.mode === 'capture') {
-    context.message ??= describe();
+    context.described ??= describe();
     throw new BatchCapture();
   }
   // only the first request of the call can be the approved one, whatever its text
   if (context.asked) return 'ask';
   context.asked = true;
-  if (describe() !== context.expected) return 'ask';
+  if (describe().text !== context.expected) return 'ask';
   context.used = true;
   return 'approved';
 }
 
-export async function runCapture<T>(fn: () => Promise<T>): Promise<{ message?: string; outcome: 'captured' | 'returned' | 'threw'; error?: unknown }> {
+/** What a call would do, without doing it; or what it answered, or threw, before asking for anything. */
+export async function runCapture<T>(fn: () => Promise<T>): Promise<{ described?: Described; result?: T; error?: unknown }> {
   const context: Context = { mode: 'capture' };
+  const described = () => (context as { described?: Described }).described;
   try {
-    await store.run(context, fn);
-    return context.message === undefined ? { outcome: 'returned' } : { message: context.message, outcome: 'returned' };
+    const result = await store.run(context, fn);
+    // a tool that catches every error, the stop included, still described what it would do
+    return described() ? { described: described() } : { result };
   } catch (error) {
-    if (error instanceof BatchCapture) return { message: context.message, outcome: 'captured' };
-    return context.message === undefined ? { outcome: 'threw', error } : { message: context.message, outcome: 'threw', error };
+    return described() ? { described: described() } : { error };
   }
 }
 
