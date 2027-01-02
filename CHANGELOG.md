@@ -4,6 +4,8 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [7.5.0] - 2027-01-02
+
 ### Added
 - In Claude Code, each action of a list given to `approve_batch` has its own yes or no: some can be refused, and the others approved.
 - Agents are told to use `approve_batch` from three writes on, in the instructions of the server, in every write tool, and after three writes approved one by one. Claude Code may show its agent the names of the tools only: asked for nine forwards, it made nine requests.
