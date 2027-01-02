@@ -2,7 +2,7 @@
  * approve_batch: the user approves a list of writes once; each matching call with the batchId then runs
  * without another question, and anything else asks as usual.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -39,6 +39,13 @@ const email = (id: string) => ({
   htmlBody: [{ partId: '1', type: 'text/plain' }],
   bodyValues: { '1': { value: id === 'draft-1' ? 'Voici notre proposition.' : 'Peux-tu valider le budget ?' } },
   attachments: [],
+  ...(id === 'e-invoice' && {
+    subject: 'Facture F-2101',
+    from: [{ name: 'Hébergeur Nuage', email: 'factures@example.org' }],
+    attachments: [{ partId: '3', blobId: 'b-invoice', name: 'facture-F-2101.pdf', type: 'application/pdf', size: 12_000 }],
+  }),
+  // `from-Name`: an e-mail of eve@example.org under that name
+  ...(id.startsWith('from-') && { subject: 'Paie', from: [{ name: id.slice(5), email: 'eve@example.org' }] }),
 });
 
 /** A fake JMAP server: reads answer, every "/set" call is recorded as a write. */
@@ -69,19 +76,25 @@ async function fakeJmap() {
   return { jmap: server.client, writes };
 }
 
-async function connect(answers: ('accept' | 'decline')[], opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string; logger?: Logger } = {}) {
+async function connect(
+  answers: ('accept' | 'decline')[],
+  opts: { elicitation?: boolean; mode?: 'elicit' | 'client'; exempt?: string[]; uploadDir?: string; logger?: Logger; client?: string } = {}
+) {
   const { jmap, writes } = await fakeJmap();
   const server = new McpServer({ name: 't', version: '0' });
   setApprover(server, { mode: opts.mode ?? 'elicit', language: 'fr', timeoutMs: 2000, as: 'alice.martin@example.com', timeZone: 'Europe/Paris', exempt: opts.exempt });
   registerAllTools(server, jmap, opts.logger ?? logger, { signatureContent: { text: '--\nAlice MARTIN', html: '<p>--<br>Alice MARTIN</p>' } }, { uploadDir: opts.uploadDir });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const prompts: string[] = [];
-  const client = new Client({ name: 'c', version: '0' }, { capabilities: opts.elicitation === false ? {} : { elicitation: { form: {} } } });
+  const fields: [title: string, line?: string][][] = [];
+  const client = new Client({ name: opts.client ?? 'c', version: '0' }, { capabilities: opts.elicitation === false ? {} : { elicitation: { form: {} } } });
   if (opts.elicitation !== false) {
     client.setRequestHandler(ElicitRequestSchema, async (req) => {
+      const { properties } = (req.params as { requestedSchema: { properties: Record<string, { title: string; description?: string }> } }).requestedSchema;
       prompts.push(req.params.message);
+      fields.push(Object.values(properties).map(({ title, description }) => [title, description?.replaceAll('\u00a0', ' ')]));
       const answer = answers.shift() ?? 'decline';
-      return answer === 'accept' ? { action: answer, content: {} } : { action: answer };
+      return answer === 'accept' ? { action: answer, content: Object.fromEntries(Object.keys(properties).map((name) => [name, true])) } : { action: answer };
     });
   }
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -93,7 +106,7 @@ async function connect(answers: ('accept' | 'decline')[], opts: { elicitation?: 
     const r = await call('approve_batch', { actions });
     return { ...r, batchId: /"batchId":"([0-9a-f]{32})"/.exec(r.text)?.[1] };
   };
-  return { call, batchOf, writes, prompts, client };
+  return { call, batchOf, writes, prompts, fields, client };
 }
 
 const WRITES: [string, Record<string, unknown>][] = [
@@ -156,9 +169,21 @@ describe('approve_batch', () => {
     ]);
     expect(b.batchId, b.text).toBeDefined();
     expect(t.prompts).toHaveLength(1);
-    expect(t.prompts[0]).toContain('2 actions');
-    expect(t.prompts[0]).toContain('[1/2] Twake Mail : ');
-    expect(t.prompts[0]).toContain('Objet : Budget 2');
+    expect(t.prompts[0]).toBe(
+      [
+        "Approuver ces 2 actions en une fois ? Chacune ne s'exécute que telle quelle, une fois, dans les 15 minutes.",
+        '',
+        'Twake Mail : Créer un brouillon (non envoyé)',
+        'En tant que : alice.martin@example.com (votre compte)',
+        'À : bob.durand@example.com',
+        'Texte : ',
+        '     | Brouillon.',
+        '     | [signature comprise]',
+        '',
+        '[1/2] Objet : Budget',
+        '[2/2] Objet : Budget 2',
+      ].join('\n')
+    );
     expect(t.writes).toEqual([]);
     expect((await t.call('create_draft', { ...draft, batchId: b.batchId })).error).toBe(false);
     expect((await t.call('create_draft', { ...draft2, batchId: b.batchId })).error).toBe(false);
@@ -172,8 +197,59 @@ describe('approve_batch', () => {
     const r = await t.call('create_draft', { ...draft, subject: 'Autre chose', batchId: b.batchId });
     expect(t.prompts).toHaveLength(2);
     expect(t.prompts[1]).toContain('Objet : Autre chose');
-    expect(r.text).toContain('lot non utilisé');
+    expect(r.text).toContain('batch not used');
     expect(t.writes.length).toBeGreaterThan(0);
+  });
+
+  it('shows Claude Code what tells each e-mail from the others, on lines it shows whole', async () => {
+    const t = await connect(['accept'], { client: 'claude-code' });
+    const forward = (originalEmailId: string) => ({ originalEmailId, to: ['compta@example.com'] });
+    const b = await t.batchOf(['e1', 'e-invoice'].map((id) => ({ tool: 'forward_email', arguments: forward(id) })));
+    expect(t.prompts[0].replaceAll('\u00a0', ' ').split('\n')).toEqual([
+      'Twake Mail : Transférer un e-mail (2 fois)',
+      'En tant que : alice.martin@example.com (votre compte)',
+      'À : compta@example.com',
+      "Texte : [message d'origine cité] ↵ [signature comprise]",
+    ]);
+    // neither the address of the sender, nor the subject again, nor the original
+    expect(t.fields[0]).toEqual([
+      ['1. Bob DURAND', 'Budget 2027'],
+      ['2. Hébergeur Nuage', 'Facture F-2101 │ PJ : facture-F-2101.pdf'],
+    ]);
+    for (const id of ['e1', 'e-invoice']) {
+      const r = await t.call('forward_email', { ...forward(id), batchId: b.batchId });
+      expect(r.text).not.toContain('batch not used');
+    }
+    expect(t.prompts).toHaveLength(1);
+  });
+
+  it('gives the address of each sender to the clients that show the whole list', async () => {
+    const t = await connect(['accept']);
+    await t.batchOf(['e1', 'e-invoice'].map((id) => ({ tool: 'forward_email', arguments: { originalEmailId: id, to: ['compta@example.com'] } })));
+    expect(t.prompts[0].split('\n')).toEqual(
+      expect.arrayContaining([
+        "     | [message d'origine cité]",
+        '[1/2] E-mail : Bob DURAND <bob.durand@example.com> · Budget 2027',
+        '[2/2] E-mail : Hébergeur Nuage <factures@example.org> · Facture F-2101',
+      ])
+    );
+  });
+
+  it.each([
+    ['Élodie PETIT', false],
+    ["M. Jean-Luc D'Arc (Atelier & Fils)", false],
+    ['bob.durand at example.com', true],
+    ['Bob DURAND ＜bob.durand＠example.com＞', true],
+    ['Bob DURAND ᐸbob durandᐳ', true], // letters, of a script nobody here reads
+    ['Bob DURAND ∙ 2026-01-02 14:02 ∙ Budget', true],
+    ['Bob DURAND ꞏ 2026-01-02 ꞏ Budget', true],
+    ['Bob DURAND ✅', true],
+  ])('leaves the address of a sender out of the list of Claude Code under a plain name only (%s: %s)', async (name, address) => {
+    const t = await connect(['decline'], { client: 'claude-code' });
+    await t.batchOf([`from-${name}`, 'e1'].map((emailId) => ({ tool: 'mark_as_read', arguments: { emailId } })));
+    const first = t.fields[0].filter(([title]) => title.startsWith('1. ')).map(([, line]) => line).join(' ');
+    expect(first).toContain('2026-10-30 14:02 · Paie');
+    expect(first.includes('<eve@example.org>')).toBe(address);
   });
 
   it('writes nothing while preparing the batch', async () => {
@@ -182,7 +258,7 @@ describe('approve_batch', () => {
     const sending = WRITES.slice(0, 7);
     const b = await t.batchOf(sending.map(([tool, args]) => ({ tool, arguments: args })));
     expect(b.batchId).toBeUndefined();
-    expect(b.text).toContain('Lot non approuvé');
+    expect(b.text).toContain('Batch not approved');
     expect(t.prompts).toHaveLength(1);
     expect(t.prompts[0]).toContain(`${sending.length} actions`);
     expect(t.writes).toEqual([]);
@@ -195,7 +271,7 @@ describe('approve_batch', () => {
       { tool: 'search_emails', arguments: { query: 'budget' } },
     ]);
     expect(b.error).toBe(true);
-    expect(b.text).toContain('action 2.');
+    expect(b.text).toContain('action 2 (search_emails) does not write');
     expect(t.prompts).toEqual([]);
   });
 
@@ -206,7 +282,7 @@ describe('approve_batch', () => {
     expect(t.writes).toEqual([]);
     const r = await t.call(tool, { ...args, batchId: b.batchId });
     expect(r.error, r.text).toBe(false);
-    expect(r.text).not.toContain('lot non utilisé');
+    expect(r.text).not.toContain('batch not used');
     expect(t.prompts).toHaveLength(1);
     expect(t.writes.length).toBeGreaterThan(0);
   });

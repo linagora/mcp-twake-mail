@@ -9,6 +9,7 @@ import { loadConfig, type Config } from '../config/schema.js';
 import { createLogger, type Logger } from '../config/logger.js';
 import { connect, createJmapClient, type JmapClient } from '../jmap/client.js';
 import { formatStartupError } from '../errors.js';
+import { BATCH_INSTRUCTIONS } from '../batch/index.js';
 import { registerAllTools } from './tools/index.js';
 import { uploadFolder } from './tools/files.js';
 import { setApprover } from './approval.js';
@@ -30,10 +31,11 @@ export async function createMCPServer(
   config: Config,
   logger: Logger
 ): Promise<{ server: McpServer; jmapClient: JmapClient; signatureContent?: SignatureContent }> {
-  const server = new McpServer({
-    name: SERVER_NAME,
-    version: SERVER_VERSION,
-  });
+  const server = new McpServer(
+    { name: SERVER_NAME, version: SERVER_VERSION },
+    // no list to approve when the client makes the approvals
+    config.JMAP_APPROVAL === 'client' ? {} : { instructions: BATCH_INSTRUCTIONS }
+  );
 
   const jmapClient = createJmapClient(config, logger);
 

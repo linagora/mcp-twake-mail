@@ -109,7 +109,7 @@ export function registerReplyDraftTool(
           action: 'reply_draft',
           details: [
             ['in_reply_to', describeOriginal(original)],
-            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed, quoted, quotedInText: true }),
+            ...approverFor(server).message(files.length ? { ...emailCreate, attachments: promptFiles(files) } : emailCreate, { signature: signed, quoted, quotedInText: true, about: original.subject ?? '' }),
           ],
         }));
         if (refused) return refused;

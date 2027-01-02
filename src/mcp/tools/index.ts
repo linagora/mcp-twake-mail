@@ -47,7 +47,7 @@ export function registerAllTools(
   installBatch(server, {
     writeTools: WRITE_TOOLS,
     z,
-    confirm: (message) => approverFor(server).confirmText(message),
+    ask: (question) => approverFor(server).ask(question),
     clientMode: () => approverFor(server).opts.mode === 'client',
     language: () => approverFor(server).opts.language,
     // the account, time zone and exemptions the approval texts are written for

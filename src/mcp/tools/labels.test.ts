@@ -41,6 +41,7 @@ describe('labels', () => {
       registerTool: (name: string, _: unknown, handler: Handler) => tools.set(name, handler),
       server: {
         getClientCapabilities: () => ({ elicitation: {} }),
+        getClientVersion: () => ({ name: 'test', version: '1' }),
         elicitInput: async ({ message }: { message: string }) => {
           prompts.push(message);
           return { action: 'accept' };

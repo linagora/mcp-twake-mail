@@ -254,7 +254,8 @@ describe('an HTML text in an approval prompt', () => {
     expect(readHtml(`${'<b>'.repeat(2000)}un<p title="`, '', 'fr')).toBe('‹trop imbriqué pour être lu›\n‹mal formé : eof-in-tag›');
   });
 
-  it('reads a long text in a short time, whatever its tags', () => {
+  // the limit is for each text; the fourteen together take more than the 5 s of a test on a slow machine
+  it('reads a long text in a short time, whatever its tags', { timeout: 30_000 }, () => {
     const n = 40_000;
     const long = [
       '<span>a</span>'.repeat(n), '<div>a</div>'.repeat(n), '('.repeat(n), `(${'/'.repeat(n)}`, `<style>${'a'.repeat(n)}`, `<style>${'a{'.repeat(n)}`,

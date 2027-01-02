@@ -39,7 +39,7 @@ Used together, they let one assistant prepare a meeting from the invitation, the
 - **Writing help, you stay in control**: the assistant writes a reply as a **draft** (HTML + plain text, with your signature, correctly threaded); you review it and send it from Twake Mail.
 - **Organisation**: move, label, mark as read, create folders, in batches of up to 50 emails.
 - **Attachments**: list and download attachments so the assistant can read a PDF or a spreadsheet.
-- **One approval for a series of writes**: before several writes (several drafts, several moves), the assistant can ask you once for the exact list with `approve_batch`. Each listed call then runs without another question, once, within 15 minutes, in the session that approved it; anything else, or anything changed since, asks as usual; not to be confused with the `batch_*` tools, which are one action on several e-mails (see [Approving a series of writes at once](#approving-a-series-of-writes-at-once)).
+- **One approval for a series of writes**: for three writes or more (several forwards, drafts or moves), the assistant asks you once for the exact list with `approve_batch`. Each approved call then runs without another question, once, within 15 minutes, in the session that approved it; anything else, or anything changed since, asks as usual; not to be confused with the `batch_*` tools, which are one action on several e-mails (see [Approving a series of writes at once](#approving-a-series-of-writes-at-once)).
 - **From the command line**: `npx mcp-twake-mail call <tool>` and `npx mcp-twake-mail tools` run every tool from a terminal or a script, with the server's configuration. A write you type in a terminal is approved without a question (`--i` asks first); a write started by an agent is refused, since agents write through their MCP tools, which ask you; without a terminal (cron), a write needs `--yes --as <name>`, for a name you allowed once in a terminal (see [From the command line](#from-the-command-line)).
 - **Sovereignty**: the server runs next to your assistant and talks directly to your mail server. Pair it with a self-hosted or European AI model to keep the whole chain under your control.
 
@@ -202,6 +202,7 @@ Ref. 3f9a1c · Accept to do it now, refuse to cancel.
 - An e-mail leaves in two versions, plain text and HTML, and most mail apps show the HTML one. When it does not say what the text says, the prompt shows it too, as text. What may hide, move or add words in it is told between `‹` and `›`: a tag, a style, an image, many empty lines. So is the address of a link, after its text, when that text does not show it.
 - Characters that do not show, or that turn the text around them, are told as `�`, and long blanks between `‹` and `›`.
 - Other tools list the e-mails they touch (sender, date, subject; at most 10 shown) and the folders by name.
+- Claude Code shows four lines of a request and hides the rest. It gets the same request as a form: the first lines say what is done, and each line that follows is a field already at *yes*, so that you can read everything, in a window of 110 columns or more. Turn one to *no* to refuse the action; to accept it as it is, press ↑ twice from the first field, then Enter. The original of a reply or a forward is named there, not repeated.
 - The server acts only on *accept*. A refusal, a dismissal, a timeout or an error sends and changes nothing, and the tool tells the assistant not to retry.
 - A client without elicitation support gets an error and nothing is done. Set `JMAP_APPROVAL=client` only if your MCP client asks you to confirm every write tool itself.
 - `JMAP_APPROVAL_EXEMPT` lets you lift the prompt for chosen tools only (empty by default).
@@ -333,7 +334,28 @@ npx mcp-twake-mail call create_draft --json @draft.json
 
 ## Approving a series of writes at once
 
-Before a series of writes (several drafts, several moves), an agent can ask you once for the whole list with `approve_batch`: you see every action, numbered, in one approval. Each call that then carries the `batchId` and matches a listed action exactly runs without another question, once, within 15 minutes. A call that is not in the list, or whose target changed since you approved, asks as usual. A batch approves exactly what each action's approval text shows; it belongs to the session that approved it, and is forgotten when that session ends. With `JMAP_APPROVAL=client`, there is no batch; a tool in `JMAP_APPROVAL_EXEMPT` is listed as asking nothing. Not to be confused with the `batch_*` tools, which are one action on several e-mails.
+For three writes or more (several forwards, drafts or moves), an agent asks you once for the whole list with `approve_batch`: what they all share comes first, then what each one does. In Claude Code, each action has its own *yes* or *no*: you can refuse some of them and approve the others.
+
+```
+Twake Mail: Forward an e-mail (3 times)
+As: jane.doe@example.com (your account)
+To: accounts@example.com
+Text: [original message quoted] ↵ [signature included]
+❯ 1. Cloud Hosting:  Yes
+                     Your invoice F-2100 is available │ Files: invoice-F-2100.pdf
+  2. Blue Software:  Yes
+                     Your invoice F-2101 is available │ Files: invoice-F-2101.pdf
+  3. Atlas Tools:    No
+                     Your invoice F-2102 is available │ Files: invoice-F-2102.pdf
+```
+
+- The original of a reply or a forward is named in a list, not repeated. Claude Code also gives the sender of an e-mail of your mailbox by name there, to keep it on one line: the address comes with any name that has more than letters, digits and simple signs, as it could pass for another one. The addresses you write to are always shown.
+- Each call that then carries the `batchId` and matches an approved action exactly runs without another question, once, within 15 minutes. A call that is not in the list, or whose own approval text changed since you approved, asks as usual.
+- An action too long to be read in a list (over 1,800 characters of its own) is left out, and asks on its own. A list holds 50 actions, or 12,000 characters: the agent asks again for the rest.
+- A list with an action that cannot be done (a wrong argument, an e-mail that no longer exists) is refused before you are asked, and the agent told why.
+- A batch belongs to the session that approved it, and is forgotten when that session ends. With `JMAP_APPROVAL=client`, there is no batch; a tool in `JMAP_APPROVAL_EXEMPT` is listed as asking nothing.
+
+Not to be confused with the `batch_*` tools, which are one action on several e-mails.
 
 ## Recommended safe configuration
 

@@ -15,7 +15,8 @@ import { htmlPage, inPlainFont, signedHtml } from './tools/draft-body.js';
 import { humanSize } from './tools/files.js';
 import { quoteAgain } from './tools/quote.js';
 import { promptAddress, type Address } from './tools/reply.js';
-import { BATCH_REF, batchHook, batchMode } from '../batch/index.js';
+import { asking, BATCH_REF, batchHook, batchMode, cutsRequests, inFields, plainQuestion, saysYes, written } from '../batch/index.js';
+import type { Action as Shown, Answer, Described, Detail, Question } from '../batch/index.js';
 
 export type ApprovalMode = 'elicit' | 'client';
 export type Language = 'en' | 'fr';
@@ -67,6 +68,12 @@ const LABELS = {
   },
 } as const;
 
+/** Shorter labels, where one line is shown of each detail. */
+const BRIEF = {
+  en: { attachments: 'Files', html: 'HTML, as most read it' },
+  fr: { attachments: 'PJ', html: 'HTML, le plus lu' },
+} as const;
+
 export type Action = keyof typeof ACTIONS;
 
 /** The tools that ask through gate() before writing: the ones approve_batch accepts. */
@@ -100,10 +107,13 @@ export const WRITE_TOOLS = [
 const NO_APPROVAL = { en: 'no approval asked: JMAP_APPROVAL_EXEMPT', fr: 'sans approbation : JMAP_APPROVAL_EXEMPT' } as const;
 export type Label = keyof (typeof LABELS)['en'];
 
+/** A label key and its value, or several things to name, one a line; then what is said instead in brief (null: nothing). */
+export type ApprovalDetail = [label: Label, value: string | string[] | undefined, brief?: string | null];
+
 export interface ApprovalRequest {
   action: Action;
-  /** [label key, value], or several things to name, one a line; undefined or empty values are left out. */
-  details: [Label, string | string[] | undefined][];
+  /** Undefined or empty values are left out. */
+  details: ApprovalDetail[];
 }
 
 export interface ApprovalOptions {
@@ -127,8 +137,10 @@ export interface Added {
   signature?: Versions;
   /** The original of a reply or a forward. */
   quoted?: Versions;
-  /** Whether the text of the prompt gives that original all the same. */
+  /** Whether the text of the prompt gives that original all the same, unless it is brief. */
   quotedInText?: boolean;
+  /** The subject of that original, which the prompt says already. */
+  about?: string;
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -138,27 +150,51 @@ const MAX_TEXT = 3000;
 /** Characters that show as nothing, or turn the text around them. The joiners and the variation selectors stay: emoji are made with them. */
 const UNSEEN = /(?![\n\t]|\p{Join_Control}|[\ufe00-\ufe0f])[\p{Cs}\p{Cc}\p{DI}]/gu;
 
-export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions, 'language' | 'as'>, ref: string): string {
-  const L = LABELS[opts.language];
-  const sep = opts.language === 'fr' ? ' : ' : ': ';
-  const lines = [`Twake Mail${sep}${ACTIONS[req.action][opts.language]}`];
-  if (opts.as) lines.push(`${L.as}${sep}${opts.as} (${L.account})`);
-  for (const [label, given] of req.details) {
+const titled = (what: string, language: Language): string => written(['Twake Mail', what], language);
+
+/**
+ * An e-mail of the mailbox without the address of its sender, under a name of Latin letters, digits and simple signs: nothing
+ * in it passes for an address, nor for another detail.
+ */
+const nameAlone = (line: string): string => line.replace(/^((?:[\w \u00c0-\u017f\u0218-\u021b\u1e00-\u1eff'’&()/+!-]|\.(?= ))+) <[^<>\s]+> · /, '$1 · ');
+
+/**
+ * How much the prompt says. `brief`, for a list of actions or a client that shows one line of each detail: what the agent
+ * wrote is whole, the original of a reply or a forward is named, not repeated. `line`, for a list in such a client, where an
+ * e-mail has one line: its sender is named too.
+ */
+type Length = 'whole' | 'brief' | 'line';
+
+function asShown(req: ApprovalRequest, { language, as }: Pick<ApprovalOptions, 'language' | 'as'>, length: Length): Shown {
+  const L = LABELS[language];
+  const brief = length !== 'whole';
+  const details: Detail[] = as ? [[L.as, `${as} (${L.account})`]] : [];
+  for (const [label, whole, short] of req.details) {
+    const given = brief && short !== undefined ? short : whole;
     // Only the text of an e-mail has lines: a name or a subject, which may come from anyone, would add its own to the prompt
-    const items = [given ?? []].flat().map((item) => (label === 'text' || label === 'html' ? item : item.replace(/\s+/g, ' ').trim()));
+    const lines = [given ?? []].flat().map((item) => (label === 'text' || label === 'html' ? item : item.replace(/\s+/g, ' ').trim()));
+    const items = length === 'line' && ['email', 'emails', 'draft', 'in_reply_to'].includes(label) ? lines.map(nameAlone) : lines;
     const raw = items.length > 1 ? items.map((item) => `• ${item}`).join('\n') : items[0];
     if (!raw) continue;
-    const seen = tellBlanks(raw.replace(UNSEEN, '\u{fffd}'), opts.language);
+    const seen = tellBlanks(raw.replace(UNSEEN, '\u{fffd}'), language);
     const value = seen.length > MAX_TEXT ? `${seen.slice(0, MAX_TEXT)}… (+${seen.length - MAX_TEXT})` : seen;
-    lines.push(value.includes('\n') ? `${L[label]}${sep}\n${value}` : `${L[label]}${sep}${value}`);
+    details.push([brief && (label === 'attachments' || label === 'html') ? BRIEF[language][label] : L[label], value]);
   }
-  lines.push('', `${L.ref} ${ref} · ${L.footer}`);
-  return lines.join('\n');
+  return { title: titled(ACTIONS[req.action][language], language), details };
+}
+
+export function approvalMessage(req: ApprovalRequest, opts: Pick<ApprovalOptions, 'language' | 'as'>, ref: string): string {
+  const L = LABELS[opts.language];
+  const { title, details } = asShown(req, opts, 'whole');
+  return [title, ...details.map((detail) => written(detail, opts.language)), '', `${L.ref} ${ref} · ${L.footer}`].join('\n');
 }
 
 const addrs = (list: unknown) => (Array.isArray(list) && list.length ? (list as Address[]).map(promptAddress).join(', ') : undefined);
 
 const unix = (text: string) => text.replace(/\r\n/g, '\n').trim();
+
+/** A subject without the marks of a reply or a forward. */
+const bareSubject = (subject: string) => subject.replace(/^(\s*(re|fwd?|tr)\s*:)+/i, '').trim();
 
 /** A text with one piece of it, the last such, under its name: only that exact piece, what is written after it stays. */
 function named(text: string, pieces: Iterable<string>, name: string): string {
@@ -183,6 +219,11 @@ export class Approver {
 
   label(key: Label): string {
     return LABELS[this.opts.language][key];
+  }
+
+  /** Whether the client shows one line of each detail. */
+  private get cuts(): boolean {
+    return cutsRequests(this.server?.getClientVersion());
   }
 
   date(iso?: string): string {
@@ -215,7 +256,7 @@ export class Approver {
    * The e-mail as it will be stored or sent: sender, recipients, subject, text and attachments. Its HTML version leaves too,
    * and most mail apps show that one: it is added when it does not say what the text says.
    */
-  message(e: Record<string, unknown>, { signature, quoted, quotedInText }: Added = {}): [Label, string | undefined][] {
+  message(e: Record<string, unknown>, { signature, quoted, quotedInText, about }: Added = {}): ApprovalDetail[] {
     const bodies = (e.bodyValues ?? {}) as Record<string, { value: string }>;
     const text = this.version(e.textBody, bodies, { signature, quoted });
     // An e-mail with one version has the same parts for both
@@ -227,20 +268,24 @@ export class Approver {
     const files = (e.attachments as { name?: string; size?: number }[] | undefined)?.map((a) =>
       typeof a.size === 'number' ? `${a.name ?? 'file'} (${humanSize(a.size)})` : (a.name ?? 'file'),
     );
+    const other = html ?? Object.values(bodies)[0]?.value.trim();
+    const from = (e.from ?? []) as Address[];
+    const subject = String(e.subject ?? '');
     return [
-      ['from', addrs(e.from)],
+      // the account is said already
+      ['from', addrs(e.from), from.length === 1 && from[0].email === this.opts.as ? null : undefined],
       ['to', addrs(e.to)],
       ['cc', addrs(e.cc)],
       ['bcc', addrs(e.bcc)],
-      ['subject', String(e.subject ?? '')],
-      ['text', close(shown ?? html ?? Object.values(bodies)[0]?.value.trim())],
+      ['subject', subject, about !== undefined && bareSubject(subject) === bareSubject(about) ? null : undefined],
+      ['text', close(shown ?? other), close(text ?? other)],
       ['html', both && !saysTheSame(text, html) ? close(html) || `(${this.label('empty')})` : undefined],
       ['attachments', files?.length ? files.join(', ') : undefined],
     ];
   }
 
   /** A stored e-mail (a draft about to be sent), read back with its text. `signature` gives the one of who sends it. */
-  async stored(jmap: JmapClient, id: string, signature: (sender?: string) => Versions | undefined): Promise<[Label, string | undefined][]> {
+  async stored(jmap: JmapClient, id: string, signature: (sender?: string) => Versions | undefined): Promise<ApprovalDetail[]> {
     const res = await jmap
       .call('Email/get', {
         accountId: jmap.getPrimaryAccountId(),
@@ -295,21 +340,26 @@ export class Approver {
    * nothing must be written. The details are computed only when the user is actually asked.
    */
   async gate(tool: string, request: () => Promise<ApprovalRequest> | ApprovalRequest): Promise<ToolResult | null> {
+    const { language, mode } = this.opts;
+    const exempt = this.opts.exempt?.includes(tool) ?? false;
+    let req: ApprovalRequest | undefined;
     // inside a batch only (the description may read the account): a call approved in a batch whose text did not
     // change goes through; approve_batch describing it stops here. An exempted tool is listed as asking nothing.
-    let described: ApprovalRequest | undefined;
-    const mode = batchMode();
-    if (mode) {
-      let text = '';
+    const batch = batchMode();
+    if (batch) {
+      const title = titled(`${tool} (${NO_APPROVAL[language]})`, language);
+      let described: Described = { title, details: [], text: exempt ? title : '' };
       try {
-        if (this.opts.exempt?.includes(tool)) text = `Twake Mail${this.opts.language === 'fr' ? ' : ' : ': '}${tool} (${NO_APPROVAL[this.opts.language]})`;
-        else text = approvalMessage((described = await request()), this.opts, BATCH_REF);
+        if (!exempt) {
+          req = await request();
+          described = { ...asShown(req, this.opts, this.cuts ? 'line' : 'brief'), text: approvalMessage(req, this.opts, BATCH_REF) };
+        }
       } catch (error) {
-        if (mode === 'capture') throw error;
+        if (batch === 'capture') throw error;
       }
-      if (batchHook(() => text) === 'approved') return null;
+      if (batchHook(() => described) === 'approved') return null;
     }
-    if (this.opts.mode === 'client' || this.opts.exempt?.includes(tool)) return null;
+    if (mode === 'client' || exempt) return null;
     if (!this.server?.getClientCapabilities()?.elicitation) {
       return {
         content: [
@@ -323,40 +373,39 @@ export class Approver {
         isError: true,
       };
     }
-    const ref = randomBytes(3).toString('hex');
-    let action: string;
+    let answer: Answer = { action: 'cancel' };
     try {
-      const req = described ?? (await request());
-      const res = await this.server.elicitInput(
-        { mode: 'form', message: approvalMessage(req, this.opts, ref), requestedSchema: { type: 'object', properties: {} } },
-        { timeout: this.opts.timeoutMs },
-      );
-      action = res.action;
+      req ??= await request();
+      const question = this.cuts
+        ? inFields(asShown(req, this.opts, 'brief'), language)
+        : plainQuestion(approvalMessage(req, this.opts, randomBytes(3).toString('hex')));
+      asking();
+      answer = await this.ask(question);
+      if (saysYes(answer, question)) return null;
     } catch {
-      action = 'cancel';
+      // what the action touches could not be read: nobody was asked, nothing is done
     }
-    if (action === 'accept') return null;
     return {
       content: [
         {
           type: 'text',
           text:
-            action === 'decline'
-              ? 'Not done: the user refused this action, nothing was sent or changed. Do not retry unless they ask again.'
-              : 'Not done: no answer to the approval request (dismissed, timed out or nobody available), nothing was sent or changed. Do not retry on your own.',
+            answer.action === 'cancel'
+              ? 'Not done: no answer to the approval request (dismissed, timed out or nobody available), nothing was sent or changed. Do not retry on your own.'
+              : 'Not done: the user refused this action, nothing was sent or changed. Do not retry unless they ask again.',
         },
       ],
     };
   }
 
-  /** The batch question (approve_batch): accepted or not, with the same request and timeout as gate. */
-  async confirmText(message: string): Promise<boolean> {
-    if (this.opts.mode === 'client' || !this.server?.getClientCapabilities()?.elicitation) return false;
+  /** Puts a question to the user, one action or a batch: a request that fails, or that nobody answers, is a cancel. */
+  async ask(question: Question): Promise<Answer> {
+    if (!this.server) return { action: 'cancel' };
     try {
-      const res = await this.server.elicitInput({ mode: 'form', message, requestedSchema: { type: 'object', properties: {} } }, { timeout: this.opts.timeoutMs });
-      return res.action === 'accept';
+      const { action, content } = await this.server.elicitInput({ mode: 'form', ...question }, { timeout: this.opts.timeoutMs });
+      return { action, content };
     } catch {
-      return false;
+      return { action: 'cancel' };
     }
   }
 }

@@ -4,6 +4,19 @@ All notable changes to mcp-twake-mail are documented here. The format follows [K
 
 ## [Unreleased]
 
+## [7.5.0] - 2027-01-02
+
+### Added
+- In Claude Code, each action of a list given to `approve_batch` has its own yes or no: some can be refused, and the others approved.
+- Agents are told to use `approve_batch` from three writes on, in the instructions of the server, in every write tool, and after three writes approved one by one. Claude Code may show its agent the names of the tools only: asked for nine forwards, it made nine requests.
+
+### Changed
+- Claude Code shows four lines of an approval request and hides the rest: nobody could read the text of an e-mail before it left. It now gets all of it, each line in a field already at yes. The other clients get the same request as before.
+- `approve_batch` says once what every action shares, such as the recipients and the text, and names the original of a reply or a forward in place of repeating it: nine forwards were too long for a list, and now fit on a screen. In Claude Code, it gives the sender of an e-mail by name, without the address, unless the name could pass for another one.
+- An action too long to be read in a list no longer makes the whole list fail: it is left out, and asks on its own. A list that is full is cut, and the agent told to ask again for the rest.
+- A list with an action that cannot be done is refused before the user is asked, with all the reasons at once, in the words of the tools.
+- `approve_batch` answers the agent in English whatever `USER_LANGUAGE` is, as the other tools do.
+
 ## [7.4.0] - 2027-01-01
 
 ### Added
