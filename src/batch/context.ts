@@ -20,18 +20,23 @@ export class BatchCapture extends Error {
   }
 }
 
-type Context = { mode: 'capture'; described?: Described } | { mode: 'preapproved'; expected: string; asked: boolean; used: boolean };
+type Context =
+  | { mode: 'capture'; described?: Described }
+  | { mode: 'preapproved'; expected: string; asked: boolean; used: boolean }
+  /** a call outside any batch: whether the user was asked for it */
+  | { mode: 'alone'; asked: boolean };
 
 const store = new AsyncLocalStorage<Context>();
 
 /** The batch this call runs in, if any: a gate whose text costs reads (an async description) computes it only then. */
 export function batchMode(): 'capture' | 'preapproved' | undefined {
-  return store.getStore()?.mode;
+  const mode = store.getStore()?.mode;
+  return mode === 'alone' ? undefined : mode;
 }
 
 export function batchHook(describe: () => Described): 'approved' | 'ask' {
   const context = store.getStore();
-  if (!context) return 'ask';
+  if (!context || context.mode === 'alone') return 'ask';
   if (context.mode === 'capture') {
     context.described ??= describe();
     throw new BatchCapture();
@@ -42,6 +47,12 @@ export function batchHook(describe: () => Described): 'approved' | 'ask' {
   if (describe().text !== context.expected) return 'ask';
   context.used = true;
   return 'approved';
+}
+
+/** The gate says it is about to ask the user for the call that runs. */
+export function asking(): void {
+  const context = store.getStore();
+  if (context?.mode === 'alone') context.asked = true;
 }
 
 /** What a call would do, without doing it; or what it answered, or threw, before asking for anything. */
@@ -61,4 +72,11 @@ export async function runPreapproved<T>(expected: string, fn: () => Promise<T>):
   const context: Context = { mode: 'preapproved', expected, asked: false, used: false };
   const result = await store.run(context, fn);
   return { result, approved: context.used };
+}
+
+/** A call outside any batch, and whether the user was asked for it. */
+export async function runAlone<T>(fn: () => Promise<T>): Promise<{ result: T; asked: boolean }> {
+  const context: Context = { mode: 'alone', asked: false };
+  const result = await store.run(context, fn);
+  return { result, asked: context.asked };
 }

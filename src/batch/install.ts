@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { canonical } from './canonical.js';
-import { runCapture, runPreapproved, type Described } from './context.js';
+import { runAlone, runCapture, runPreapproved, type Described } from './context.js';
 import { cutsRequests, listQuestion, numbers, type Answer, type Language, type Question } from './form.js';
 import { BatchStore } from './store.js';
 
@@ -39,9 +39,18 @@ export interface BatchOptions {
   now?: () => number;
 }
 
+/** For the instructions of a server: a client may show its agent the names of the tools only, until it looks for one. */
+export const BATCH_INSTRUCTIONS =
+  'When the user wants 3 or more changes made with this server, call approve_batch first with all of them, without asking in the conversation too: the user approves the list once, then each call runs without a question.';
+
 const MAX_ACTIONS = 50;
 /** Actions described at once: each one reads the account, and a long list would wait for every read in turn. */
 const AT_ONCE = 5;
+/** Writes approved one by one, this close to each other, after which the agent is told of approve_batch. */
+const MANY = 3;
+const LATELY_MS = 10 * 60_000;
+/** The gateway of mcp-twake-ai serves a few tools, and not approve_batch: nothing to tell its clients about it. */
+const GATEWAY = 'mcp-twake-ai-gateway';
 
 /**
  * A text of an action as the batch question shows it: line breaks as \n (U+2028 and U+2029 included), without
@@ -149,22 +158,35 @@ async function each<T, R>(items: readonly T[], atOnce: number, fn: (item: T) => 
 export function installBatch(server: McpServer, o: BatchOptions): void {
   const registry = new Map<string, Registered>();
   const store = new BatchStore(o.now);
+  const clock = o.now ?? Date.now;
   const settings = (): string => `${o.clientMode() ? 'client' : 'elicit'}|${o.language()}|${o.settings?.() ?? ''}`;
+  /** when the user approved a write on its own, lately */
+  let singles: number[] = [];
   // every batch is forgotten when the instance closes (a new connection is a new session)
   const closed = server.server.onclose;
   server.server.onclose = () => {
     store.clear();
+    singles = [];
     closed?.();
   };
   const writes = new Set(o.writeTools);
-  const batchIdSchema = o.z.string().optional().describe('The batchId approve_batch gave, when this exact call is part of an approved batch.');
+  const batchIdSchema = o.z.string().optional().describe('The batchId approve_batch gave for a list this exact call is part of. 3 or more changes to make: call approve_batch first.');
+
+  /** A write outside any batch: after a few approved one by one, its result says there is a better way. */
+  const alone = async (run: () => unknown): Promise<unknown> => {
+    const { result, asked } = await runAlone(async () => run());
+    if (!asked || (result as ToolResult | undefined)?.isError || textOf(result).startsWith('Not done')) return result;
+    singles = [...singles.filter((at) => clock() - at < LATELY_MS), clock()];
+    if (singles.length < MANY || server.server.getClientVersion()?.name === GATEWAY) return result;
+    return withNote(result, `(The user approved ${singles.length} writes one by one. If more follow, give them all to approve_batch first: one approval for the whole list.)`);
+  };
 
   const wrap = (name: string, handler: Handler): Handler =>
     async (...args: unknown[]) => {
       const [input, ...rest] = args as [Record<string, unknown>, ...unknown[]];
-      if (input === null || typeof input !== 'object' || !('batchId' in input)) return handler(...args);
+      if (input === null || typeof input !== 'object' || !('batchId' in input)) return alone(() => handler(...args));
       const { batchId, ...actual } = input;
-      if (typeof batchId !== 'string' || batchId === '') return handler(actual, ...rest);
+      if (typeof batchId !== 'string' || batchId === '') return alone(() => handler(actual, ...rest));
       // the arguments as the SDK validated them with the tool's schema, the way approve_batch computed its key
       const key = keyOf(actual);
       if (key === undefined) return withNote(await handler(actual, ...rest), unusable('these arguments cannot be compared'));
@@ -246,7 +268,7 @@ export function installBatch(server: McpServer, o: BatchOptions): void {
 
   originalTool(
     'approve_batch',
-    'Ask the user once to approve a list of writes, instead of once for each. The user sees each action and can refuse some. Give the exact tool names and arguments you will use; the answer is a batchId and the actions approved. Then call each of these with exactly those arguments plus batchId: it runs without another question, once, within 15 minutes. Anything not in the list, or changed since, asks as usual.',
+    'Ask the user once to approve a list of writes, instead of once for each. For 3 writes or more, call it before the first one, straight away: the user sees each action and can refuse some, so there is no need to ask in the conversation too. Give the exact tool names and arguments you will use; the answer is a batchId and the actions approved. Then call each of these with exactly those arguments plus batchId: it runs without another question, once, within 15 minutes. Anything not in the list, or changed since, asks as usual.',
     {
       actions: z
         // arguments kept as the agent sent them (a record schema would drop keys such as __proto__ before the check below)
@@ -293,6 +315,7 @@ export function installBatch(server: McpServer, o: BatchOptions): void {
             : 'Batch not approved: the user refused this list, nothing was approved. Do not make these actions, together or one by one, unless they ask again.',
         );
       }
+      singles = [];
       const refused = list.listed.filter((n) => !approved.includes(n));
       const { batchId, expiresAt } = store.create(approved.map((n) => ({ tool: planned[n - 1].tool, key: planned[n - 1].key, message: planned[n - 1].text })), settings());
       return say(

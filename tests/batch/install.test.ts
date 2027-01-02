@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { batchHook, BATCH_REF, installBatch, plainQuestion, saysYes, written, type Answer, type Detail, type Question } from '../../src/batch/index.js';
+import { asking, batchHook, BATCH_REF, installBatch, plainQuestion, saysYes, written, type Answer, type Detail, type Question } from '../../src/batch/index.js';
 
 /** What the user does with a question; to accept is to leave every field at yes. */
 type Reply = Answer['action'] | { no: number[] };
@@ -18,6 +18,7 @@ interface Options {
   elicitation?: boolean;
   /** what create_note waits for before it describes what it does */
   reading?: () => Promise<void>;
+  now?: () => number;
 }
 
 /** A server with write tools behind a fake gate, and a user who answers every question with `replies`. */
@@ -41,11 +42,13 @@ async function setup(replies: Reply[] = [], opts: Options = {}) {
     clientMode: () => opts.clientMode ?? false,
     language: () => 'en',
     settings: () => opts.settings?.value ?? '',
+    now: opts.now,
   });
   const gate = async (what: string, details: Detail[]) => {
     const title = `Notes: ${what}`;
     const text = (ref: string) => [title, ...details.map((detail) => written(detail, 'en')), '', `Ref. ${ref} · Accept to do it now, refuse to cancel.`].join('\n');
     if (batchHook(() => ({ title, details, text: text(BATCH_REF) })) === 'approved') return true;
+    asking();
     const question = plainQuestion(text('1a2b3c'));
     return saysYes(await ask(question), question);
   };
@@ -451,5 +454,30 @@ describe('approve_batch in Claude Code', () => {
     const r = await t.batchOf(create('A', 'B'));
     expect(r.batchId).toBeUndefined();
     expect(r.text).toMatch(/^Batch not approved: the user refused this list/);
+  });
+});
+
+describe('writes approved one by one', () => {
+  const NOTE = /The user approved (\d+) writes one by one\. .*approve_batch/;
+
+  it('tell the agent of approve_batch from the third on', async () => {
+    let now = 0;
+    const t = await setup(['accept', 'accept', 'accept', 'decline', 'accept', 'accept', 'accept'], { now: () => now });
+    const made = async (title: string) => (await t.call('create_note', { title })).text;
+    expect(await made('A')).toBe('created');
+    expect(await made('B')).toBe('created');
+    expect(NOTE.exec(await made('C'))?.[1]).toBe('3');
+    expect(await made('refused')).toBe('Not done: refused');
+    expect(NOTE.exec(await made('D'))?.[1]).toBe('4');
+    now += 11 * 60_000; // another piece of work
+    expect(await made('E')).toBe('created');
+    // a batch is what the agent was told of
+    await t.batchOf(create('F'));
+    expect(await made('G')).not.toMatch(NOTE);
+  });
+
+  it('say nothing to the clients of the gateway, which have no approve_batch', async () => {
+    const t = await setup(['accept', 'accept', 'accept'], { client: 'mcp-twake-ai-gateway' });
+    for (const title of ['A', 'B', 'C']) expect((await t.call('create_note', { title })).text).toBe('created');
   });
 });

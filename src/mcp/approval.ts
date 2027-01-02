@@ -15,7 +15,7 @@ import { htmlPage, inPlainFont, signedHtml } from './tools/draft-body.js';
 import { humanSize } from './tools/files.js';
 import { quoteAgain } from './tools/quote.js';
 import { promptAddress, type Address } from './tools/reply.js';
-import { BATCH_REF, batchHook, batchMode, cutsRequests, inFields, plainQuestion, saysYes, written } from '../batch/index.js';
+import { asking, BATCH_REF, batchHook, batchMode, cutsRequests, inFields, plainQuestion, saysYes, written } from '../batch/index.js';
 import type { Action as Shown, Answer, Described, Detail, Question } from '../batch/index.js';
 
 export type ApprovalMode = 'elicit' | 'client';
@@ -379,6 +379,7 @@ export class Approver {
       const question = this.cuts
         ? inFields(asShown(req, this.opts, 'brief'), language)
         : plainQuestion(approvalMessage(req, this.opts, randomBytes(3).toString('hex')));
+      asking();
       answer = await this.ask(question);
       if (saysYes(answer, question)) return null;
     } catch {

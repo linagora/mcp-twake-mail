@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BatchCapture, batchHook, batchMode, runCapture, runPreapproved, type Described } from '../../src/batch/context.js';
+import { asking, BatchCapture, batchHook, batchMode, runAlone, runCapture, runPreapproved, type Described } from '../../src/batch/context.js';
 
 const saying = (text: string): Described => ({ title: 'Notes: Create a note', details: [['Title', 'A']], text });
 
@@ -63,11 +63,27 @@ describe('batchHook', () => {
 
   it('tells a gate whether it runs in a batch, so that it computes its text only then', async () => {
     expect(batchMode()).toBeUndefined();
+    expect((await runAlone(async () => batchMode())).result).toBeUndefined();
     expect((await runPreapproved('x', async () => batchMode())).result).toBe('preapproved');
     let mode: string | undefined;
     await runCapture(async () => {
       mode = batchMode();
     });
     expect(mode).toBe('capture');
+  });
+});
+
+describe('runAlone', () => {
+  it('says whether the user was asked for the call', async () => {
+    expect(await runAlone(async () => batchHook(() => saying('Create A')))).toEqual({ result: 'ask', asked: false });
+    const r = await runAlone(async () => {
+      asking();
+      return 'done';
+    });
+    expect(r).toEqual({ result: 'done', asked: true });
+  });
+
+  it('is told of nothing outside a call', () => {
+    expect(() => asking()).not.toThrow();
   });
 });
